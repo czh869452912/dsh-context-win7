@@ -1,0 +1,65 @@
+{
+  "name": "dsh-context-win7",
+  "version": "0.1.0",
+  "description": "Context and Agent insights for DeepSeek Harness Win7",
+  "license": "Apache-2.0",
+  "private": true,
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    },
+    "python": {
+      "apiVersion": 1,
+      "sourceRoot": "python",
+      "entry": "context_win7.plugin:ContextPlugin",
+      "minPythonVersion": [
+        3,
+        8,
+        10
+      ],
+      "minHostVersion": [
+        0,
+        2,
+        2
+      ],
+      "dependencies": []
+    },
+    "release": {
+      "formatVersion": 1,
+      "files": [
+        "package.json",
+        "cordis.patch.yml",
+        "README.md",
+        "LICENSE",
+        "python/context_win7/__init__.py",
+        "python/context_win7/insights.py",
+        "python/context_win7/plugin.py",
+        "scripts/build_client.py",
+        "src/client.js",
+        "client/client.js",
+        "remote/contract.json",
+        "remote/typert.py"
+      ]
+    },
+    "client": {
+      "platform": "web",
+      "inject": [],
+      "external": [
+        "react"
+      ]
+    },
+    "webArtifacts": {
+      "formatVersion": 1,
+      "targetUpstream": "38a6a5c965aa99ab525161efb7cc5cf1fe62fced",
+      "files": {
+        "client/client.js": "f0fdb274f94188a00ae83ce80122362d96247d9618986847f62ee78488bd34be",
+        "remote/contract.json": "62f3563bce1cb830667c16a47a5ee68b6c6d49c92f131e3b4cbe1fbd81f09b22",
+        "remote/typert.py": "4ffaaccd9af077c72ca164924cec773f0b3c44e26ef7b5d92f7788f31d875b21"
+      }
+    }
+  },
+  "exports": {
+    "./client": "./client/client.js",
+    "./typert": "./remote/typert.py"
+  }
+}
