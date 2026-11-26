@@ -1,142 +1,113 @@
-from collections import Counter, deque
-import json
+"""Serve upstream timeline wire shapes from the captured session revision."""
+from collections import Counter
 
-from dsh.core.session.current_surface import deriveEventMessage
-from dsh.llm.token_estimate import estimate_tools_tokens
-from dsh.llm.token_meter_current import estimate_message
-from dsh.llm.token_projections_current import fold_usage, TOKEN_USAGE, usage_of
+from .timeline import COUNT_KEYS, LIMIT, window
 
 
-SHELL_TOOLS = {"bash", "pwsh", "powershell", "shell", "run_code"}
-SURFACE_LABELS = {
-    "system/message": "system",
-    "developer/message": "injected",
-    "user/message": "user",
-    "assistant/message": "assistant",
-    "tool/result": "toolResults",
-}
+def bounded(value, fallback=LIMIT):
+    return min(LIMIT, max(1, value)) if type(value) is int else fallback
 
 
-def preview(event, version):
-    kind, data = event["type"], event["data"]
-    if kind in SURFACE_LABELS:
-        message = deriveEventMessage(event, format_version=version)
-        if message:
-            return " ".join(block["text"][:240] for block in message["content"][:6]
-                            if block["type"] == "text")[:480]
-    if kind in ("tool/call", "tool/ptc-dispatch-start"):
-        name = data.get("name", "")
-        if name in SHELL_TOOLS:
-            args = data.get("arguments", {})
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except ValueError:
-                    return name
-            if isinstance(args, dict):
-                command = args.get("command", args.get("code"))
-                if isinstance(command, str):
-                    return "{} · {}".format(name, command[:450])
-        return name
-    return ""
-
-
-def summarize(observation, detail=True):
-    events = observation.events
-    version = observation.header.version
-    usage_state = TOKEN_USAGE["init"](None, 0)
-    surface = {}
-    request_rows = deque(maxlen=60)
-    recent = deque(maxlen=100)
-    shell = deque(maxlen=60)
-    tools = Counter()
-    skills = Counter()
-    daily = Counter()
-    composition = Counter()
-    counts = Counter()
-    previous_header = {}
-    starts = {}
-    active_request = last_usage_day = None
-    title = observation.header.id
-    window = None
-    cut = observation.inheritedEventCount
-    for event in events:
-        kind, data = event["type"], event["data"]
-        seq, timestamp = event["seq"], event["time"]
-        operation = event.get("surfaceOp")
-        if detail and operation is not None:
-            if operation != "append":
-                first, last = operation["startSeq"], operation["endSeq"]
-                retained = list(surface)
-                first, last = retained.index(first), retained.index(last)
-                # Keep replacement at the position of its first shadowed node.
-                items = list(surface.items())
-                surface = dict(items[:first] + [(seq, event)] + items[last + 1:])
-            else:
-                surface[seq] = event
-        if kind == "request/header":
-            previous_header = data["header"]
-        if seq < cut:
-            continue
-        if kind == "session/title":
-            title = data.get("title", title)
-        elif kind == "request/context":
-            window = data.get("contextWindow")
-        elif kind == "step/start":
-            starts[(data.get("turn"), data.get("step"))] = timestamp
-        counts[kind] += 1
-        key = (data.get("turn"), data.get("step"))
-        request_time = starts.get(key, timestamp)
-        if kind in ("assistant/message", "assistant/attempt", "llm/retry-started"):
-            prior = usage_state
-            usage_state = fold_usage(usage_state, event)
-            delta = sum(usage_state["totals"].values()) - sum(prior["totals"].values())
-            buckets = usage_of(event)
-            if buckets is not None:
-                day = int(request_time // 86400000)
-                previous = prior["last"]
-                if previous and (previous["turn"], previous["step"]) == key and last_usage_day != day:
-                    daily[last_usage_day] -= sum(previous["buckets"].values())
-                    daily[day] += sum(usage_state["last"]["buckets"].values())
-                else:
-                    daily[day] += delta
-                last_usage_day = day
-                if detail:
-                    request = dict(seq=seq, time=request_time, step=key[1],
-                                   model=previous_header.get("config", {}).get("model", ""),
-                                   tokens=sum(usage_state["last"]["buckets"].values()))
-                    if request_rows and active_request == key:
-                        request_rows.pop()
-                    request_rows.append(request)
-                    active_request = key
-            elif kind == "llm/retry-started":
-                active_request = None
-        if kind == "step/end":
-            starts.pop(key, None)
-        if kind in ("tool/call", "tool/ptc-dispatch-start"):
-            name = data.get("name")
-            if isinstance(name, str):
-                tools[name] += 1
-                args = data.get("arguments")
-                if name == "skill" and isinstance(args, dict) and isinstance(args.get("name"), str):
-                    skills[args["name"]] += 1
-                if detail and name in SHELL_TOOLS:
-                    shell.append(dict(seq=seq, time=timestamp, text=preview(event, version)))
-        if detail:
-            recent.append(dict(seq=seq, time=timestamp, type=kind, text=preview(event, version)))
-    result = dict(title=title, events=len(events), usage=usage_state["totals"],
-                  turns=counts["turn/start"], tools=sum(tools.values()),
-                  lastActive=events[-1]["time"] if events else observation.header.createdAt)
-    if detail:
-        for event in surface.values():
-            message = deriveEventMessage(event, format_version=version)
-            if message:
-                composition[SURFACE_LABELS.get(event["type"], "other")] += estimate_message(message)
-        composition["toolDefinitions"] = estimate_tools_tokens(previous_header)
-        result.update(composition=dict(composition), contextWindow=window,
-                      timeline=list(request_rows), recent=list(reversed(recent)),
-                      commands=list(reversed(shell)), toolCounts=tools.most_common(30),
-                      skillCounts=skills.most_common(30))
-    else:
-        result.update(daily=dict(daily), toolCounts=dict(tools), skillCounts=dict(skills))
+def facts(timeline, body):
+    wanted = body.get("parts")
+    sizes = body.get("window") if isinstance(body.get("window"), dict) else {}
+    def tail(rows, field):
+        return window(rows, bounded(sizes.get(field + "Tail")))
+    values = dict(head=timeline.head(), series=tail(timeline.requests, "requests"),
+        stats={key: timeline.stats[key] for key in ("sessionStats", "contextBreakdown", "tokenUsage")
+               if key in timeline.stats},
+        requests=tail(timeline.requests, "requests"),
+        nodes=timeline.surface(bounded(sizes.get("nodesTail"))),
+        events=tail(timeline.events, "events"),
+        files=dict(fileOps=tail(timeline.files, "files")),
+        commands=dict(commands=tail(timeline.commands, "commands"), commandStats=timeline.command_stats()),
+        spans=tail(timeline.spans, "spans"))
+    if isinstance(wanted, list):
+        selected = [part for part in wanted if isinstance(part, str) and part in values]
+        if selected:
+            values = {part: values[part] for part in selected}
+    result = dict(rev=timeline.rev, live=timeline.live, parts=values)
+    if timeline.rev:
+        result["asOfSeq"] = timeline.rev-1
     return result
+
+
+def detail(timeline, body):
+    head = timeline.head()
+    if body.get("head") is True:
+        return head
+    return dict(timeline.surface(), rev=timeline.rev, head=head,
+                requests=window(timeline.requests, LIMIT), events=window(timeline.events, LIMIT),
+                fileOps=window(timeline.files, LIMIT), commands=window(timeline.commands, LIMIT),
+                commandStats=timeline.command_stats(), spans=window(timeline.spans, LIMIT))
+
+
+def history(timeline, body):
+    part = body.get("part")
+    sections = dict(requests=timeline.requests, events=timeline.events, milestones=timeline.events,
+                    nodes=timeline.nodes, archive=timeline.archive, files=timeline.files, spans=timeline.spans)
+    if part not in sections:
+        raise ValueError("invalid history part")
+    rows = sections[part]
+    by_index = part in ("nodes", "archive", "files", "spans")
+    if by_index:
+        before = body.get("beforeIndex")
+        end = min(before, len(rows)) if type(before) is int and before >= 0 else len(rows)
+    else:
+        rows = sorted(rows, key=lambda row: row["seq"])
+        if part in ("events", "milestones"):
+            rows = [dict(row, ord=index) for index, row in enumerate(rows)]
+        before = body.get("beforeSeq")
+        end = next((index for index, row in enumerate(rows) if row["seq"] >= before), len(rows)) if type(before) is int else len(rows)
+    first = max(0, end - bounded(body.get("limit"), 64))
+    while not by_index and 0 < first < end and rows[first-1]["seq"] == rows[first]["seq"]:
+        first -= 1
+    result = dict(rev=timeline.rev, live=timeline.live, part=part, rows=rows[first:end],
+                  first=first, last=end-1, total=len(rows), atStart=first == 0, atEnd=end == len(rows))
+    if first and first < end:
+        result["beforeIndex" if by_index else "beforeSeq"] = first if by_index else rows[first]["seq"]
+    return result
+
+
+def commands(timeline, body):
+    before = body.get("beforeSeq")
+    rows = [row for row in timeline.commands if type(before) is not int or row["seq"] < before]
+    size = bounded(body.get("limit"), 64)
+    return dict(commands=window(rows, size), atStart=len(rows) <= size, total=len(timeline.commands))
+
+
+def delta(timeline, body):
+    def selected(seq):
+        if seq is None:
+            return timeline.nodes, timeline.headers[-1] if timeline.headers else None, timeline.systems[-1] if timeline.systems else None
+        if type(seq) is not int or seq < 0:
+            raise ValueError("invalid context revision")
+        nodes = [node for node in timeline.nodes + timeline.archive
+                 if node["seq"] < seq and node.get("gone", seq) >= seq]
+        header = next((row for row in reversed(timeline.headers) if row["seq"] < seq), None)
+        system = next((row for row in reversed(timeline.systems) if row["seq"] < seq), None)
+        return sorted(nodes, key=lambda row: row["seq"]), header, system
+    def totals(rows, field):
+        result = Counter(dict.fromkeys(COUNT_KEYS, 0))
+        for row in rows:
+            result[row["cat"]] += row[field] if field else 1
+        return result
+    view, header, system = selected(body.get("seq"))
+    base, prior_header, prior_system = selected(body["baseSeq"]) if body.get("baseSeq") is not None else ([], None, None)
+    previous, current = {row["seq"] for row in base}, {row["seq"] for row in view}
+    added = [row for row in view if row["seq"] not in previous]
+    removed = [row for row in base if row["seq"] not in current]
+    new_system = system if system != prior_system else None
+    prev_tools = {row["name"]: row for row in prior_header["tools"]} if prior_header else {}
+    tools = [row for row in header["tools"] if prev_tools.get(row["name"]) != row] if header else []
+    counts, up, down = totals(added, None), totals(added, "tokens"), totals(removed, "tokens")
+    removed_counts = totals(removed, None)
+    counts.update(system=int(bool(new_system)), tools=len(tools))
+    up.update(system=new_system["tokens"] if new_system else 0, tools=sum(row["tokens"] for row in tools))
+    if new_system and prior_system:
+        down.update(system=prior_system["tokens"])
+        removed_counts.update(system=1)
+    return dict(added=added, viewNodes=view if body.get("seq") is not None else [], viewHeader=header,
+                viewSystem=system, system=new_system, tools=tools, header=header if header != prior_header else None,
+                counts=dict(counts), tokens=dict(up), removedCounts=dict(removed_counts), tokenUp=dict(up),
+                tokenDown=dict(down), items=sum(counts.values()), total=sum(up.values()))

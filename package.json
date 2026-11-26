@@ -1,65 +1,37 @@
 {
-  "name": "dsh-context-win7",
-  "version": "0.1.0",
-  "description": "Context and Agent insights for DeepSeek Harness Win7",
+  "name": "dsh-context",
+  "version": "0.87.2+win7.1",
+  "description": "Original dsh-context browser plugin with a Python Host for DeepSeek Harness Win7",
   "license": "Apache-2.0",
   "private": true,
+  "icon": "icon.svg",
+  "author": "bowenliang123",
+  "homepage": "https://github.com/bowenliang123/dsh-context",
+  "exports": {"./client": "./client/client.js", "./package.json": "./package.json", "./locale/*.json": "./locale/*.json"},
   "dsh": {
-    "bundle": {
-      "patch": "cordis.patch.yml"
-    },
+    "bundle": {"patch": "cordis.patch.yml"},
     "python": {
-      "apiVersion": 1,
-      "sourceRoot": "python",
-      "entry": "context_win7.plugin:ContextPlugin",
-      "minPythonVersion": [
-        3,
-        8,
-        10
-      ],
-      "minHostVersion": [
-        0,
-        2,
-        2
-      ],
-      "dependencies": []
-    },
-    "release": {
-      "formatVersion": 1,
-      "files": [
-        "package.json",
-        "cordis.patch.yml",
-        "README.md",
-        "LICENSE",
-        "python/context_win7/__init__.py",
-        "python/context_win7/insights.py",
-        "python/context_win7/plugin.py",
-        "scripts/build_client.py",
-        "src/client.js",
-        "client/client.js",
-        "remote/contract.json",
-        "remote/typert.py"
-      ]
+      "apiVersion": 1, "sourceRoot": "python", "entry": "context_win7.plugin:ContextPlugin",
+      "minPythonVersion": [3, 8, 10], "minHostVersion": [0, 2, 2], "dependencies": []
     },
     "client": {
+      "inject": ["@deepseek-ai/dsh-api-remotes", "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-ui-sidebar-right"],
       "platform": "web",
-      "inject": [],
-      "external": [
-        "react"
-      ]
+      "external": ["react", "react/jsx-runtime", "react-dom", "@deepseek-ai/dsh-client-ui-primitives"]
     },
     "webArtifacts": {
-      "formatVersion": 1,
-      "targetUpstream": "38a6a5c965aa99ab525161efb7cc5cf1fe62fced",
-      "files": {
-        "client/client.js": "f0fdb274f94188a00ae83ce80122362d96247d9618986847f62ee78488bd34be",
-        "remote/contract.json": "62f3563bce1cb830667c16a47a5ee68b6c6d49c92f131e3b4cbe1fbd81f09b22",
-        "remote/typert.py": "4ffaaccd9af077c72ca164924cec773f0b3c44e26ef7b5d92f7788f31d875b21"
-      }
-    }
-  },
-  "exports": {
-    "./client": "./client/client.js",
-    "./typert": "./remote/typert.py"
+      "formatVersion": 1, "targetUpstream": "38a6a5c965aa99ab525161efb7cc5cf1fe62fced",
+      "files": {"client/client.js": "190de8540154f8063795565ff171d7f08170f94de60d379727f09fd26c50c125"}
+    },
+    "release": {"formatVersion": 1, "files": [
+      "package.json", "cordis.patch.yml", "LICENSE", "README.md", "icon.svg", "client/client.js",
+      "locale/de.json", "locale/en.json", "locale/es.json", "locale/fr.json", "locale/ja.json",
+      "locale/pt.json", "locale/ru.json", "locale/zh.json",
+      "python/context_win7/__init__.py", "python/context_win7/plugin.py",
+      "python/context_win7/insights.py", "python/context_win7/timeline.py", "python/context_win7/overview.py",
+      "python/context_win7/fleet.py"
+    ]}
   }
 }

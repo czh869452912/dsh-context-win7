@@ -1,0 +1,172 @@
+"""Overview query responses for the original dsh-context browser."""
+from collections import Counter
+from datetime import datetime, timedelta
+import hashlib
+import json
+
+from .timeline import COUNT_KEYS, day_key
+
+
+DAY_MS = 86400000
+
+
+def date_span(key):
+    try:
+        at = datetime.strptime(key, "%Y-%m-%d")
+        return int(at.timestamp()*1000), int((at+timedelta(days=1)).timestamp()*1000)-1
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def coverage(total, issues):
+    return dict(complete=True, remaining=0, failed=len(issues), running=False, total=total,
+                covered=total-len(issues), unsupported=0, unreadable=len(issues), unreadableSessions=issues)
+
+
+def group_of(row):
+    return row.get("group", "__ungrouped__")
+
+
+def in_window(value, start, end):
+    return value >= start and (end is None or value <= end)
+
+
+def time_window(scope, now):
+    selected = date_span(scope.get("day"))
+    if selected:
+        return selected
+    calendar = scope.get("calendar")
+    if isinstance(calendar, dict):
+        first, last = date_span(calendar.get("from")), date_span(calendar.get("to"))
+        if first and last:
+            return min(first[0], last[0]), max(first[1], last[1])
+    value = scope.get("range")
+    if isinstance(value, dict):
+        start, end = value.get("start"), value.get("end")
+        if type(start) is int and type(end) is int and all(0 <= v < 253402214400000 for v in (start, end)):
+            return min(start, end), max(start, end)
+    if value == "today":
+        return date_span(day_key(now))[0], None
+    return now-(7 if value == "7d" else 30)*DAY_MS, None
+
+
+def sum_usage(days):
+    usage = Counter()
+    for value in days.values():
+        usage.update(value["usage"])
+    return usage
+
+
+def token_parts(values):
+    return [dict(key=key, value=values[key]) for key in COUNT_KEYS if values[key]]
+
+
+def overview(body, timelines, archived_ids, groups, now, issues):
+    part = body["part"]
+    scope = body.get("scope") if isinstance(body.get("scope"), dict) else {}
+    start, end = time_window(scope, now)
+    start_day, end_day = day_key(start), day_key(end) if end is not None else None
+    query = str(scope.get("query", ""))[:500].strip().casefold()
+    include_group = scope.get("group")
+    include_status = scope.get("coverage", "all")
+    pick = body.get("pick") if isinstance(body.get("pick"), dict) else {}
+    pick_field, pick_name = pick.get("field"), pick.get("name")
+    scoped, matches = [], []
+    calendar = {}
+    usage_total, composition = Counter(), Counter()
+    turn_total = 0
+    for timeline in timelines:
+        session_id = timeline.header.id
+        archived = session_id in archived_ids
+        if include_status in ("active", "archived") and archived != (include_status == "archived"):
+            continue
+        for key, data in timeline.activity.items():
+            if key < day_key(now-56*DAY_MS) or key > day_key(now):
+                continue
+            value = calendar.setdefault(key, dict(key=key, tokens=0, sessions=0, costUsd=None))
+            value["tokens"] += sum(data["usage"].values())
+            value["sessions"] += 1
+        days = {key: data for key, data in timeline.activity.items()
+                if key >= start_day and (end_day is None or key <= end_day)}
+        if not days and not in_window(timeline.updated, start, end):
+            continue
+        usage = sum_usage(days)
+        current = timeline.current()
+        row = dict(id=session_id, title=timeline.title, updatedAt=timeline.updated,
+                   running=False, archived=archived, tokens=sum(usage.values()),
+                   turns=sum(d["turns"] for d in days.values()),
+                   steps=sum(d["requests"] for d in days.values()),
+                   parts=token_parts(current), total=current["total"], costUsd=None,
+                   createdDay=day_key(timeline.header.createdAt), lastUser=timeline.last_user)
+        if timeline.header.cwd:
+            row["cwd"] = timeline.header.cwd
+        if session_id in groups:
+            row["group"] = groups[session_id]
+        for key, value in (("contextWindow", timeline.context_window), ("maxOutputTokens", timeline.output_limit),
+                           ("model", timeline.config.get("model"))):
+            if value is not None:
+                row[key] = value
+        scoped.append(row)
+        if include_group is not None and group_of(row) != include_group:
+            continue
+        if query and query not in " ".join((row["title"], row.get("cwd", ""), timeline.last_user)).casefold():
+            continue
+        if pick_field in ("skills", "tools", "cmds") and isinstance(pick_name, str):
+            if not any(day[pick_field][pick_name] for day in days.values()):
+                continue
+        matches.append((row, days))
+        usage_total.update(usage)
+        turn_total += row["turns"]
+        composition.update(current)
+    group_counts = Counter(group_of(row) for row in scoped)
+    response = dict(pricingReady=False)
+    if part == "summary":
+        denominator = sum(usage_total[key] for key in ("input", "cacheRead", "cacheWrite"))
+        response["summary"] = dict(sessions=len(matches), sessionsTotal=len(timelines),
+            sessionsArchived=sum(t.header.id in archived_ids for t in timelines),
+            archivedScoped=sum(row["archived"] for row in scoped), tokens=sum(usage_total.values()),
+            turns=turn_total, costUsd=None, costSessions=0, usageSessions=sum(bool(row["tokens"]) for row, _ in matches),
+            cacheHit="{:.1%}".format(usage_total["cacheRead"]/denominator) if denominator else None,
+            tokenParts=token_parts(composition) or None, timing=None,
+            windowTiming=dict(calls=sum(row["steps"] for row, _ in matches),
+                toolCalls=sum(day["toolCalls"] for _, days in matches for day in days.values()), toolsMs=0, wallMs=0),
+            window=dict(start=start, end=end, **{"from": start_day, "to": end_day}),
+            coverage=coverage(len(timelines)+len(issues), issues))
+    elif part == "page":
+        sort = body.get("sort")
+        key = "tokens" if sort == "tokens" else "total" if sort == "context" else "updatedAt"
+        ordered = sorted((row for row, _ in matches), key=lambda row: (row[key], row["updatedAt"], row["id"]), reverse=True)
+        count = max(1, (len(ordered)+11)//12)
+        page = body.get("page")
+        index = min(max(page, 0), count-1) if type(page) is int else 0
+        response["page"] = dict(items=ordered[index*12:index*12+12], index=index, count=count,
+            total=len(ordered), scopeTotal=len(scoped), groups=[dict(key=k, count=v) for k,v in group_counts.items()])
+    elif part == "days":
+        response["days"] = [calendar[key] for key in sorted(calendar)]
+    elif part == "tally":
+        field = body.get("tally")
+        field = field if field in ("skills", "tools", "cmds") else "skills"
+        stats = {}
+        for _, days in matches:
+            seen = set()
+            for day, data in days.items():
+                for name, count in data[field].items():
+                    row = stats.setdefault(name, dict(name=name, n=0, sessions=0, last=0))
+                    row["n"] += count
+                    row["last"] = max(row["last"], date_span(day)[0])
+                    if name not in seen:
+                        row["sessions"] += 1
+                        seen.add(name)
+        response["tally"] = dict(field=field, stats=sorted(stats.values(), key=lambda row: (-row["n"], row["name"]))[:100])
+    else:
+        projects = {}
+        for row, _ in matches:
+            key = group_of(row)
+            project = projects.setdefault(key, dict(key=key, tokens=0, sessions=0))
+            project["tokens"] += row["tokens"]
+            project["sessions"] += 1
+        response["projects"] = sorted(projects.values(), key=lambda row: -row["tokens"])
+    revision = hashlib.sha256(json.dumps(response, sort_keys=True, ensure_ascii=True).encode("ascii")).hexdigest()
+    if body.get("revision") == revision:
+        return dict(revision=revision, unchanged=True)
+    return dict(response, revision=revision)
