@@ -42,6 +42,9 @@ const config = JSON.parse(fs.readFileSync(path.join(out, 'ready.json'), 'utf8'))
     await entry.click();
     const sample = page.getByText('Win7 Context Fixture', {exact: true}).first();
     await sample.waitFor();
+    const cacheHit = page.locator('.lc-ov-kpi').filter({hasText: /Cache Hit|缓存命中/})
+      .locator('.lc-stat-value');
+    assert.match(await cacheHit.innerText(), /^\d+\.\d%$/);
     await page.screenshot({path:path.join(out,'overview.png')});
     await sample.click();
     await page.getByText('上下文观察 — sample user message', {exact:true}).first().waitFor();

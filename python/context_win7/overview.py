@@ -160,7 +160,7 @@ def overview(body, timelines, archived_ids, groups, now, issues, book=None, desc
             turns=turn_total, costUsd=sum(costs) if costs else None,
             costSessions=sum(bool(cost.get("faces")) and not cost.get("misses") for _, _, cost in matches),
             usageSessions=sum(any(day["costs"] for day in days.values()) for _, days, _ in matches),
-            cacheHit="{:.1%}".format(usage_total["cacheRead"]/denominator) if denominator else None,
+            cacheHit="{:.1f}".format(100*usage_total["cacheRead"]/denominator) if denominator else None,
             tokenParts=token_parts(composition) or None, timing=None,
             windowTiming=window_timing,
             window=dict(start=start, end=end, **{"from": start_day, "to": end_day or day_key(now)}),

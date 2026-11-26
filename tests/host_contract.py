@@ -27,9 +27,12 @@ def event(seq, stamp, kind, **data):
 
 async def check_network(workspace, fixture):
     seen = []
+    catalogue_agents = []
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             seen.append((self.path, self.headers.get("Authorization")))
+            if self.path == "/prices":
+                catalogue_agents.append(self.headers.get("User-Agent"))
             payload = fixture["prices"] if self.path == "/prices" else {
                 "is_available": True, "balance_infos": [{"currency":"USD", "granted_balance":"1", "topped_up_balance":"4"}]}
             content = json.dumps(payload).encode("ascii")
@@ -63,6 +66,7 @@ async def check_network(workspace, fixture):
             await catalog.task
             assert catalog.value and Catalogue(price_book, base + "/prices", path=path).value
             assert seen[-1] == ("/prices", None)
+            assert catalogue_agents == ["dsh-context-win7"]
         finally:
             server.shutdown()
             thread.join()

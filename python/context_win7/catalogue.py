@@ -12,6 +12,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from dsh.llm.deepseek_credentials import resolveDeepSeekApiKey
 
 RECOM_ROOT = "https://raw.githubusercontent.com/bowenliang123/dsh-context/main/"
+CATALOGUE_HEADERS = {"User-Agent": "dsh-context-win7"}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -215,7 +216,7 @@ class Catalogue:
         for url in (self.url, self.secondary):
             if url:
                 try:
-                    payload = await loop.run_in_executor(None, read_json, url)
+                    payload = await loop.run_in_executor(None, read_json, url, CATALOGUE_HEADERS)
                     value = self.parser(payload)
                     if value:
                         at = time.time()
