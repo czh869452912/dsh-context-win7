@@ -1,0 +1,17 @@
+{
+  "prices": {
+    "deepseek": {"models":{"deepseek-v4":{"cost":{"input":1,"output":3,"cache_read":0.2},"canonical_model_id":"deepseek/deepseek-v4"}}},
+    "cloud-one": {"models":{"ambiguous-model":{"cost":{"input":1,"output":2}}}},
+    "cloud-two": {"models":{"ambiguous-model":{"cost":{"input":2,"output":3}}}}
+  },
+  "pairs":[["deepseek-official","deepseek-v4"],["deepseek","unlisted"],["unlisted","ambiguous-model"]],
+  "args":{"pattern":"abc","path":"src","include":"*.py"},
+  "meta":{"shape":"matches","truncated":false,"files":[{"path":"src/a.py","matches":[1,2]}]},
+  "fleet":[
+    {"type":"user/message","seq":0,"time":10,"data":{"source":{"kind":"user"},"content":[{"type":"text","text":"Go"}]}},
+    {"type":"subagent/catalog","seq":1,"time":20,"data":{"childId":"child","childCreatedAt":20,"mode":"continuable","label":"review"}},
+    {"type":"team/member","seq":2,"time":30,"data":{"teamId":"root","member":{"id":"child","name":"reviewer","description":"Reviewer","phase":"active"}}},
+    {"type":"user/message","seq":3,"time":40,"data":{"source":{"kind":"agent-message","senderSessionId":"child"},"content":[{"type":"text","text":"Agent child sent a message: hello"}]}},
+    {"type":"user/message","seq":4,"time":50,"data":{"source":{"kind":"subagent-settled","senderSessionId":"child","summary":"Done"},"content":[{"type":"text","text":"Done\nIts closing message: good\nStructured result: {\"ok\":true}\nExtra"}]}}
+  ]
+}

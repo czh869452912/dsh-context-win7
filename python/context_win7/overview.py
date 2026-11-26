@@ -1,10 +1,11 @@
 """Overview query responses for the original dsh-context browser."""
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 import hashlib
 import json
 
 from .timeline import COUNT_KEYS, day_key
+from .pricing import cost_read
 
 
 DAY_MS = 86400000
@@ -61,7 +62,27 @@ def token_parts(values):
     return [dict(key=key, value=values[key]) for key in COUNT_KEYS if values[key]]
 
 
-def overview(body, timelines, archived_ids, groups, now, issues):
+def family_days(root, children):
+    queue, seen, result = [root], set(), {}
+    for timeline in queue:
+        identity = timeline.header.id
+        if identity in seen:
+            continue
+        seen.add(identity)
+        queue.extend(children[identity])
+        for key, source in timeline.activity.items():
+            day = result.setdefault(key, dict(usage=Counter(), costs=[], turns=0, requests=0, toolCalls=0,
+                                              toolsMs=0, wallMs=0, skills=Counter(), tools=Counter(), cmds=Counter()))
+            for field in ("usage", "skills", "tools", "cmds"):
+                day[field].update(source[field])
+            for field in ("turns", "requests", "toolCalls", "toolsMs", "wallMs"):
+                day[field] += source.get(field, 0)
+            if source["cost"]:
+                day["costs"].append(source["cost"])
+    return result
+
+
+def overview(body, timelines, archived_ids, groups, now, issues, book=None, descendants=None):
     part = body["part"]
     scope = body.get("scope") if isinstance(body.get("scope"), dict) else {}
     start, end = time_window(scope, now)
@@ -75,29 +96,37 @@ def overview(body, timelines, archived_ids, groups, now, issues):
     calendar = {}
     usage_total, composition = Counter(), Counter()
     turn_total = 0
+    children = defaultdict(list)
+    for child in descendants or ():
+        children[child.header.parentSession].append(child)
     for timeline in timelines:
         session_id = timeline.header.id
         archived = session_id in archived_ids
         if include_status in ("active", "archived") and archived != (include_status == "archived"):
             continue
-        for key, data in timeline.activity.items():
-            if key < day_key(now-56*DAY_MS) or key > day_key(now):
+        activity = family_days(timeline, children)
+        for key, data in activity.items():
+            if not data["requests"] and not sum(data["usage"].values()):
                 continue
             value = calendar.setdefault(key, dict(key=key, tokens=0, sessions=0, costUsd=None))
             value["tokens"] += sum(data["usage"].values())
             value["sessions"] += 1
-        days = {key: data for key, data in timeline.activity.items()
+            usd = cost_read(book, *data["costs"])["usd"]
+            if usd is not None:
+                value["costUsd"] = (value["costUsd"] or 0) + usd
+        days = {key: data for key, data in activity.items()
                 if key >= start_day and (end_day is None or key <= end_day)}
         if not days and not in_window(timeline.updated, start, end):
             continue
         usage = sum_usage(days)
         current = timeline.current()
+        cost = cost_read(book, *(ledger for day in days.values() for ledger in day["costs"]))
+        total_cost = cost_read(book, *(ledger for day in activity.values() for ledger in day["costs"]))
         row = dict(id=session_id, title=timeline.title, updatedAt=timeline.updated,
-                   running=False, archived=archived, tokens=sum(usage.values()),
-                   turns=sum(d["turns"] for d in days.values()),
-                   steps=sum(d["requests"] for d in days.values()),
-                   parts=token_parts(current), total=current["total"], costUsd=None,
-                   createdDay=day_key(timeline.header.createdAt), lastUser=timeline.last_user)
+                   running=False, archived=archived, tokens=sum(sum(d["usage"].values()) for d in activity.values()),
+                   turns=len(timeline.turns), steps=len(timeline.requests),
+                   parts=token_parts(current), total=current["total"], costUsd=total_cost["usd"],
+                   createdDay=min(activity) if activity else day_key(timeline.header.createdAt), lastUser=timeline.last_user)
         if timeline.header.cwd:
             row["cwd"] = timeline.header.cwd
         if session_id in groups:
@@ -114,28 +143,32 @@ def overview(body, timelines, archived_ids, groups, now, issues):
         if pick_field in ("skills", "tools", "cmds") and isinstance(pick_name, str):
             if not any(day[pick_field][pick_name] for day in days.values()):
                 continue
-        matches.append((row, days))
+        matches.append((row, days, cost))
         usage_total.update(usage)
-        turn_total += row["turns"]
+        turn_total += sum(day["turns"] for day in days.values())
         composition.update(current)
     group_counts = Counter(group_of(row) for row in scoped)
-    response = dict(pricingReady=False)
+    response = dict(pricingReady=bool(book))
     if part == "summary":
         denominator = sum(usage_total[key] for key in ("input", "cacheRead", "cacheWrite"))
+        costs = [cost["usd"] for _, _, cost in matches if cost["usd"] is not None]
+        window_timing = {name: sum(day[key] for _, days, _ in matches for day in days.values()) for name, key in
+                         (("calls", "requests"), ("toolCalls", "toolCalls"), ("toolsMs", "toolsMs"), ("wallMs", "wallMs"))}
         response["summary"] = dict(sessions=len(matches), sessionsTotal=len(timelines),
             sessionsArchived=sum(t.header.id in archived_ids for t in timelines),
             archivedScoped=sum(row["archived"] for row in scoped), tokens=sum(usage_total.values()),
-            turns=turn_total, costUsd=None, costSessions=0, usageSessions=sum(bool(row["tokens"]) for row, _ in matches),
+            turns=turn_total, costUsd=sum(costs) if costs else None,
+            costSessions=sum(bool(cost.get("faces")) and not cost.get("misses") for _, _, cost in matches),
+            usageSessions=sum(any(day["costs"] for day in days.values()) for _, days, _ in matches),
             cacheHit="{:.1%}".format(usage_total["cacheRead"]/denominator) if denominator else None,
             tokenParts=token_parts(composition) or None, timing=None,
-            windowTiming=dict(calls=sum(row["steps"] for row, _ in matches),
-                toolCalls=sum(day["toolCalls"] for _, days in matches for day in days.values()), toolsMs=0, wallMs=0),
-            window=dict(start=start, end=end, **{"from": start_day, "to": end_day}),
+            windowTiming=window_timing,
+            window=dict(start=start, end=end, **{"from": start_day, "to": end_day or day_key(now)}),
             coverage=coverage(len(timelines)+len(issues), issues))
     elif part == "page":
         sort = body.get("sort")
         key = "tokens" if sort == "tokens" else "total" if sort == "context" else "updatedAt"
-        ordered = sorted((row for row, _ in matches), key=lambda row: (row[key], row["updatedAt"], row["id"]), reverse=True)
+        ordered = sorted((row for row, _, _ in matches), key=lambda row: (row[key], row["updatedAt"], row["id"]), reverse=True)
         count = max(1, (len(ordered)+11)//12)
         page = body.get("page")
         index = min(max(page, 0), count-1) if type(page) is int else 0
@@ -147,7 +180,7 @@ def overview(body, timelines, archived_ids, groups, now, issues):
         field = body.get("tally")
         field = field if field in ("skills", "tools", "cmds") else "skills"
         stats = {}
-        for _, days in matches:
+        for _, days, _ in matches:
             seen = set()
             for day, data in days.items():
                 for name, count in data[field].items():
@@ -160,7 +193,7 @@ def overview(body, timelines, archived_ids, groups, now, issues):
         response["tally"] = dict(field=field, stats=sorted(stats.values(), key=lambda row: (-row["n"], row["name"]))[:100])
     else:
         projects = {}
-        for row, _ in matches:
+        for row, _, _ in matches:
             key = group_of(row)
             project = projects.setdefault(key, dict(key=key, tokens=0, sessions=0))
             project["tokens"] += row["tokens"]

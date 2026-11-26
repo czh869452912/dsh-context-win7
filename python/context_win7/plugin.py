@@ -8,9 +8,12 @@ import time
 
 from dsh.plugin_api import Plugin, Schema
 from dsh.session.session_query import SessionQueryError
+from .attachments import ImagePreviews, referenced_attachment
+from .catalogue import Balance, Catalogue, RECOM_ROOT, recommendations
 from .fleet import fleet_detail
 from .insights import commands, delta, detail, facts, history
 from .overview import coverage, overview
+from .pricing import price_book
 from .timeline import Timeline, header_record
 
 
@@ -57,6 +60,27 @@ class ContextRoutes:
         self.timeline_cache = OrderedDict()
         self.scan_lock = asyncio.Lock()
         self.overview_rows = None
+        home_path = ctx.get("dshHomePath")
+        def path(name):
+            return home_path("storages", NAME, name) if home_path else None
+        self.prices = Catalogue(price_book, "https://models.dev/api.json",
+                                path=path("price-book.win7.v1.json"))
+        recom_url = RECOM_ROOT + "data/recoms.json"
+        self.recommendations = Catalogue(recommendations, recom_url, "https://gh-proxy.org/" + recom_url,
+                                         fallback=[], path=path("recoms.win7.v1.json"))
+        self.balance = Balance(ctx)
+        self.previews = ImagePreviews()
+        self.fleet_counts = OrderedDict()
+        ctx.effect(lambda: self.close)
+
+    def close(self):
+        self.prices.close()
+        self.recommendations.close()
+        self.balance.close()
+        self.previews.close()
+        self.fleet_counts.clear()
+        self.timeline_cache.clear()
+        self.overview_rows = None
 
     async def observe(self, identity, signal, projections="none"):
         return await self.ctx.get("sessionQuery").observeSession(identity, dict(
@@ -89,6 +113,8 @@ class ContextRoutes:
             signal.throwIfAborted()
             if name in TIMELINE_ROUTES:
                 value = await self.timeline(session_id(body.get("sessionId")), signal)
+                if name in ("facts", "detail"):
+                    return envelope(TIMELINE_ROUTES[name](value, body, self.prices.ensure() if value.cost else None))
                 return envelope(TIMELINE_ROUTES[name](value, body))
             handler = getattr(self, "serve_" + name)
             return await handler(body, signal)
@@ -108,7 +134,7 @@ class ContextRoutes:
                 value = await self.timeline(identity, signal)
             except SessionQueryError:
                 continue
-            row = dict(head=value.head())
+            row = dict(head=value.head(self.prices.ensure() if value.cost else None))
             if value.rev:
                 row["asOfSeq"] = value.rev-1
             rows[identity] = row
@@ -146,36 +172,54 @@ class ContextRoutes:
         archived = set(workspace.archivedSessionIds) if workspace is not None else set()
         groups = {identity: item.id for item in workspace.list() for identity in item.sessionIds} if workspace is not None else {}
         selected = [row for row in rows if row.header.origin != "subagent"]
-        return envelope(overview(body, selected, archived, groups, int(time.time()*1000), issues))
+        descendants = [row for row in rows if row.header.origin == "subagent"]
+        book = self.prices.ensure() if any(row.cost for row in rows) else self.prices.value
+        return envelope(overview(body, selected, archived, groups, int(time.time()*1000), issues, book, descendants))
 
     async def serve_backfill(self, body, signal):
         rows, issues = await self.corpus(signal)
         return envelope(coverage=coverage(len(rows)+len(issues), issues))
 
     async def serve_fleet(self, body, signal):
-        async def load(identity):
+        def counts(detail):
+            return dict(readAt=int(time.time()*1000), messagesTotal=detail.get("messagesTotal", len(detail["messages"])),
+                        delegationsCount=len(detail.get("delegations", [])))
+
+        async def load(identity, mode):
             observation = await self.observe(identity, signal)
             try:
-                detail, members = fleet_detail(observation, body.get("mode") == "history")
+                detail, members = fleet_detail(observation, mode, signal)
                 return observation.header.createdAt, detail, members
             finally:
                 observation.dispose()
-        if "ids" in body:
-            ids = ids_of(body)
+        batch = body.get("batch")
+        if isinstance(batch, dict) and isinstance(batch.get("ids"), list):
+            ids = list(dict.fromkeys(value for value in batch["ids"] if isinstance(value, str) and 0 < len(value) <= 512))[:16]
             rows, missing = {}, []
+            root = batch.get("rootId")
+            bucket = self.fleet_counts.get(root) if isinstance(root, str) else None
             for identity in ids:
                 try:
-                    _, rows[identity], _ = await load(identity)
+                    _, rows[identity], _ = await load(identity, "history" if batch.get("mode") == "history" else "preview")
+                    if bucket and identity in bucket[1]:
+                        bucket[1][identity] = counts(rows[identity])
                 except SessionQueryError:
                     missing.append(identity)
             return envelope(dict(rows=rows, missing=missing, total=len(ids)))
         identity = session_id(body.get("sessionId"))
-        created, detail, members = await load(identity)
+        mode = "full" if body.get("full") is True else "history" if body.get("history") is True else "preview"
+        created, detail, members = await load(identity, mode if body.get("summary") is not True else "preview")
         if body.get("summary") is True:
-            count = dict(readAt=int(time.time()*1000), messagesTotal=detail["messagesTotal"],
-                         delegationsCount=len(detail["delegations"]))
+            previous = self.fleet_counts.get(identity)
+            saved = previous[1] if previous and previous[0] == created else {}
+            current = {row["id"]: saved.get(row["id"]) for row in members}
+            current[identity] = counts(detail)
+            self.fleet_counts[identity] = (created, current)
+            self.fleet_counts.move_to_end(identity)
+            if len(self.fleet_counts) > 128:
+                self.fleet_counts.popitem(last=False)
             return envelope(dict(rootId=identity, rootCreatedAt=created, detail=detail, members=members,
-                                 familySize=len(members)+1, counts={identity: count}))
+                                 familySize=len(members)+1, counts={key: val for key, val in current.items() if val is not None}))
         return envelope(detail)
 
     async def serve_version(self, body, signal):
@@ -183,7 +227,7 @@ class ContextRoutes:
                              current=VERSION, updateAvailable=None))
 
     async def serve_balance(self, body, signal):
-        return envelope(dict(api=None, account=None))
+        return envelope(await self.balance.read())
 
     async def serve_skills(self, body, signal):
         identity = body.get("sessionId")
@@ -203,7 +247,8 @@ class ContextRoutes:
                                       if isinstance(row.get(key), str)} for row in rows[:512]]))
 
     async def serve_recom(self, body, signal):
-        return envelope([], degraded=True)
+        value = self.recommendations.ensure()
+        return envelope(value, degraded=self.recommendations.degraded)
 
     async def serve_attachment(self, body, signal):
         identity = session_id(body.get("sessionId"))
@@ -213,21 +258,14 @@ class ContextRoutes:
             return envelope(None)
         observation = await self.observe(identity, signal)
         try:
-            for event in reversed(observation.events):
-                data = event["data"]
-                pending = list(data.get("message", data).get("content", [])) if isinstance(data.get("message", data), dict) else []
-                while pending:
-                    block = pending.pop()
-                    if not isinstance(block, dict):
-                        continue
-                    kind = block.get("type")
-                    if kind == "tool-result":
-                        pending.extend(block.get("content", []))
-                    ref = block.get("attachment")
-                    if kind not in ("file", "image") or not isinstance(ref, dict) or ref.get("attachmentId") != wanted:
-                        continue
-                    path = store.fileHostPath(ref) if kind == "file" else store.imageHostPath(ref)
-                    return envelope(dict(path=path) if isinstance(path, str) and os.path.isfile(path) else None)
+            found = referenced_attachment(observation.events, wanted)
+            if found:
+                signal.throwIfAborted()
+                kind, ref = found
+                path = store.fileHostPath(ref) if kind == "file" else store.imageHostPath(ref)
+                if isinstance(path, str) and os.path.isfile(path):
+                    preview = self.previews.path(path, ref) if kind == "image" else path
+                    return envelope(dict(path=preview) if preview else None)
         finally:
             observation.dispose()
         return envelope(None)

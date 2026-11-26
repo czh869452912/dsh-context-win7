@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const [out, dependency, executablePath] = process.argv.slice(2);
-const {chromium} = require(dependency);
+const {chromium, request} = require(dependency);
 const config = JSON.parse(fs.readFileSync(path.join(out, 'ready.json'), 'utf8'));
 (async () => {
   const browser = await chromium.launch({executablePath});
@@ -15,6 +15,20 @@ const config = JSON.parse(fs.readFileSync(path.join(out, 'ready.json'), 'utf8'))
   try {
     await page.goto(config.url);
     assert.equal(await page.title(), 'DeepSeek Harness');
+    const base = new URL('/api/dsh-context/', config.url);
+    const facts = new URL('facts', base).href;
+    const anonymous = await request.newContext();
+    try {
+      const denied = await anonymous.post(facts, {data:{sessionId:'context-port-a'}});
+      assert.equal(denied.status(), 401);
+    } finally {
+      await anonymous.dispose();
+    }
+    const paid = await page.request.post(facts, {data:{sessionId:'context-port-a', parts:['head']}});
+    assert.equal((await paid.json()).value.parts.head.costRead.usd, 0.000031);
+    const preview = await page.request.post(new URL('attachment', base).href,
+      {data:{sessionId:'context-port-a', attachmentId:config.attachmentId}});
+    assert.match((await preview.json()).value.path, /\.png$/);
     const intro = page.getByRole('button', {name: /^(继续|Continue)$/});
     if (await intro.waitFor({timeout: 3000}).then(() => true, () => false)) {
       await intro.click();

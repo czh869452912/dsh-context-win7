@@ -8,12 +8,12 @@ def bounded(value, fallback=LIMIT):
     return min(LIMIT, max(1, value)) if type(value) is int else fallback
 
 
-def facts(timeline, body):
+def facts(timeline, body, book=None):
     wanted = body.get("parts")
     sizes = body.get("window") if isinstance(body.get("window"), dict) else {}
     def tail(rows, field):
         return window(rows, bounded(sizes.get(field + "Tail")))
-    values = dict(head=timeline.head(), series=tail(timeline.requests, "requests"),
+    values = dict(head=timeline.head(book), series=tail(timeline.requests, "requests"),
         stats={key: timeline.stats[key] for key in ("sessionStats", "contextBreakdown", "tokenUsage")
                if key in timeline.stats},
         requests=tail(timeline.requests, "requests"),
@@ -32,8 +32,8 @@ def facts(timeline, body):
     return result
 
 
-def detail(timeline, body):
-    head = timeline.head()
+def detail(timeline, body, book=None):
+    head = timeline.head(book)
     if body.get("head") is True:
         return head
     return dict(timeline.surface(), rev=timeline.rev, head=head,
