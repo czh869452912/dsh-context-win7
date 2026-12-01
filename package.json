@@ -1,6 +1,6 @@
 {
   "name": "dsh-context",
-  "version": "0.87.2+win7.2",
+  "version": "0.87.2+win7.3",
   "description": "Original dsh-context browser plugin with a Python Host for DeepSeek Harness Win7",
   "license": "Apache-2.0",
   "private": true,

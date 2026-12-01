@@ -9,7 +9,7 @@
 从 [GitHub Releases](https://github.com/czh869452912/dsh-context-win7/releases/latest) 下载插件 ZIP。退出 Web profile 后，在 Harness 安装目录执行以下命令，将路径替换为 ZIP 的实际位置。如果装过此仓库的旧版 `dsh-context-win7`，先执行 `dsh.bat plugin --profile web remove dsh-context-win7`。本版使用上游模块名 `dsh-context`，因此原始浏览器 bundle 可以直接装载。
 
 ```powershell
-.\dsh.bat plugin --profile web add "C:\Downloads\dsh-context-win7-0.87.2-win7.2-3c25ce4.zip"
+.\dsh.bat plugin --profile web add "C:\Downloads\dsh-context-win7-0.87.2-win7.3.zip"
 .\dsh.bat --profile web
 ```
 
@@ -21,7 +21,7 @@ Python 插件在宿主已认证的 Connection 上注册上游 `/api/dsh-context/
 
 余额通过宿主账户服务或已配置的 DeepSeek API 提供。计价目录来自 models.dev，成功读取后缓存于 profile 的存储目录，断网时可继续使用近期缓存。总览将子 Agent 的计费用量计入其所属会话。后台任务等待最终作业事件，文件活动支持搜索命中明细及编辑行数，Fleet 显示转发、团队消息及结构化结算。图片预览使用独立的临时副本，停用插件后清理。
 
-验证覆盖上游 0.87.2 的计价查找、文件搜索和 Fleet 字段。发布包在 Docker 内的 Windows 7 Ultimate SP1 x64 客体上完成验收，使用 [Harness Portable v0.2.2-rc.3-r2](https://github.com/czh869452912/deepseek-harness-win7/releases/tag/rc022-preview-20261123-r2-b0756568) 自带的 Python 3.8.10 和 Chromium 108。验收覆盖真实 DeepSeek API Key 调用、用量与余额、冷启动读回、在线计价、总览、Context、Fleet、`/context` 和卸载。OAuth、x86 和完整历史兼容矩阵仍待验证，时间线的细粒度空闲和审批耗时算法仍待逐项对照。
+win7.3 增量维护当前上下文的 Token 汇总，减少长会话首次打开时重复遍历历史的开销。win7.2 发布包曾在 Docker 内的 Windows 7 Ultimate SP1 x64 客体上验收，使用 [Harness Portable v0.2.2-rc.3-r2](https://github.com/czh869452912/deepseek-harness-win7/releases/tag/rc022-preview-20261123-r2-b0756568) 自带的 Python 3.8.10 和 Chromium 108。该轮验收覆盖真实 DeepSeek API Key 调用、用量与余额、冷启动读回、在线计价、总览、Context、Fleet、`/context` 和卸载。OAuth、x86 和完整历史兼容矩阵仍待验证，时间线的细粒度空闲和审批耗时算法仍待逐项对照。
 
 ## 验证
 
