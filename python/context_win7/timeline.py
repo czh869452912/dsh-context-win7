@@ -61,6 +61,7 @@ class Timeline:
         self.rev = observation.cursor + 1
         self.stats = (observation.projections or {}).get("values", {})
         self.nodes, self.archive, self.systems, self.headers = [], [], [], []
+        self._surface_counts = self._empty_counts()
         self.requests, self.events, self.files, self.commands, self.spans = [], [], [], [], []
         self.activity, self.turns = {}, set()
         self.tools, self.skills, self.programs = Counter(), Counter(), Counter()
@@ -82,14 +83,26 @@ class Timeline:
                 signal.throwIfAborted()
             self.fold(event, event["seq"] >= observation.inheritedEventCount)
 
+    @staticmethod
+    def _empty_counts():
+        return dict(dict.fromkeys(COUNT_KEYS, 0), assistantReasoning=0,
+                    assistantAnswerTokens=0, assistantCallTokens=0)
+
+    @staticmethod
+    def _adjust_counts(totals, node, direction):
+        totals[node["cat"]] += direction * node["tokens"]
+        if node["cat"] == "assistant":
+            totals["assistantReasoning"] += direction * node.get("reasoning", 0)
+            totals["assistantAnswerTokens"] += direction * node.get("answerTokens", 0)
+            totals["assistantCallTokens"] += direction * node.get("callTokens", 0)
+
     def current(self, nodes=None, system=None, header=None):
-        nodes = self.nodes if nodes is None else nodes
-        totals = dict.fromkeys(COUNT_KEYS, 0)
-        for node in nodes:
-            totals[node["cat"]] += node["tokens"]
-        for field in ("reasoning", "answerTokens", "callTokens"):
-            totals["assistant" + field[0].upper() + field[1:]] = sum(
-                node.get(field, 0) for node in nodes if node["cat"] == "assistant")
+        if nodes is None:
+            totals = self._surface_counts.copy()
+        else:
+            totals = self._empty_counts()
+            for node in nodes:
+                self._adjust_counts(totals, node, 1)
         if system is None and self.systems:
             system = self.systems[-1]
         if header is None and self.headers:
@@ -159,17 +172,18 @@ class Timeline:
         if images:
             node["imgs"] = images
         operation = event["surfaceOp"]
-        if operation == "append":
-            self.nodes.append(node)
-        else:
+        self._adjust_counts(self._surface_counts, node, 1)
+        if operation != "append":
             start, end = operation["startSeq"], operation["endSeq"]
             selected = [index for index, item in enumerate(self.nodes) if start <= item["seq"] <= end]
             if selected:
                 first, last = selected[0], selected[-1] + 1
-                self.archive.extend(dict(item, gone=seq) for item in self.nodes[first:last])
+                for item in self.nodes[first:last]:
+                    self._adjust_counts(self._surface_counts, item, -1)
+                    self.archive.append(dict(item, gone=seq))
                 self.nodes[first:last] = [node]
-            else:
-                self.nodes.append(node)
+                return
+        self.nodes.append(node)
 
     def day(self, when):
         return self.activity.setdefault(day_key(when), dict(usage=Counter(), cost={}, turns=0,

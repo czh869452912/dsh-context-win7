@@ -123,6 +123,27 @@ def cases(workspace, fixture):
     assert timeline.command_stats()["failed"] == 1 and timeline.command_stats()["bg"] == 1
     assert timeline.files == [dict(seq=6,time=240,tool="write",kind="write",err=False,added=2,
                                    removed=0,path="a.py",parent=7,program="check")]
+    messages = [
+        dict(event(0, 100, "user/message", role="user", content=[dict(type="text", text="Question")]),
+             surfaceOp="append"),
+        dict(event(1, 101, "assistant/message", stream=[], message=dict(role="assistant", content=[
+            dict(type="reasoning", text="Reasoning"), dict(type="text", text="Answer")])),
+             surfaceOp="append"),
+        dict(event(2, 102, "user/message", role="user", content=[dict(type="text", text="Summary")]),
+             surfaceOp=dict(op="replace", startSeq=0, endSeq=1)),
+    ]
+    observation.events = messages[:2]
+    observation.cursor = 1
+    timeline = Timeline(observation, AbortController().signal)
+    before = timeline.current()
+    assert before["assistant"] > 0 and before["assistantAnswerTokens"] > 0 and before["assistantReasoning"] > 0
+    timeline.fold(messages[2], True)
+    after = timeline.current()
+    assert after == timeline.current(timeline.nodes)
+    assert after["total"] == after["user"] > 0
+    assert all(after[key] == 0 for key in ("assistant", "assistantReasoning", "assistantAnswerTokens", "assistantCallTokens"))
+    assert [node["seq"] for node in timeline.archive] == [0, 1]
+    assert before["assistant"] > 0  # A previously captured request keeps its totals.
     observation = SimpleNamespace(events=fixture["fleet"], inheritedEventCount=0)
     fleet, members = fleet_detail(observation)
     assert fleet["messages"][0]["structured"] == '{"ok":true}'
