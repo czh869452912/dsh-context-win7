@@ -2,7 +2,7 @@
 
 原版 dsh-context 0.87.2 的 Web 插件，配套 DeepSeek Harness Win7 0.2.2 rc022 的 Python 3.8.10 Host。
 
-浏览器直接运行 npm 发布包中的 `lib/client.js`，包括原版 React、CSS、文案和 Cordis 插槽。发布包标识提交为 `cfec4e4f9a13fc506cbf7a455a69b1d7cf52b03e`。本仓库的 `client/client.js` SHA-256 为 `190de8540154f8063795565ff171d7f08170f94de60d379727f09fd26c50c125`。同时保留上游 Apache-2.0 授权、图标和插件元数据翻译。 [上游源码](https://github.com/bowenliang123/dsh-context/tree/cfec4e4f9a13fc506cbf7a455a69b1d7cf52b03e)
+浏览器复用 npm 发布包中的 `lib/client.js`，包括原版 React、CSS、文案和 Cordis 插槽。发布包标识提交为 `cfec4e4f9a13fc506cbf7a455a69b1d7cf52b03e`。本仓库的 `client/client.js` SHA-256 为 `4f003d3ee341fec4f407287fd21f35b0c1a81c195c11b688ad33c262a87757d3`。Chromium 108 的趋势条使用从上游中性色换算的 sRGB 颜色，支持 color-mix 的浏览器沿用上游声明。同时保留上游 Apache-2.0 授权、图标和插件元数据翻译。 [上游源码](https://github.com/bowenliang123/dsh-context/tree/cfec4e4f9a13fc506cbf7a455a69b1d7cf52b03e)
 
 ## 安装
 

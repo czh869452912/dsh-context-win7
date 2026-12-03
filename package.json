@@ -23,7 +23,7 @@
     },
     "webArtifacts": {
       "formatVersion": 1, "targetUpstream": "38a6a5c965aa99ab525161efb7cc5cf1fe62fced",
-      "files": {"client/client.js": "190de8540154f8063795565ff171d7f08170f94de60d379727f09fd26c50c125"}
+      "files": {"client/client.js": "4f003d3ee341fec4f407287fd21f35b0c1a81c195c11b688ad33c262a87757d3"}
     },
     "release": {"formatVersion": 1, "files": [
       "package.json", "cordis.patch.yml", "LICENSE", "README.md", "icon.svg", "client/client.js",
