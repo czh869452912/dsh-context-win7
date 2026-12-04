@@ -1,5 +1,6 @@
 """Compare the migrated wire features against fixed fixtures."""
 import asyncio
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -15,7 +16,9 @@ sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
 from context_win7.attachments import ImagePreviews, referenced_attachment
 from context_win7.catalogue import Balance, Catalogue, account_balance, api_balance, recommendations, store_cache
 from context_win7.fleet import fleet_detail
+from context_win7.insights import delta, facts
 from context_win7.operations import command_record, file_operations, job_event, settle_result
+from context_win7.overview import overview, time_window
 from context_win7.pricing import add_usage, cost_read, lookup, price_book
 from context_win7.timeline import Timeline
 from dsh.core.abort import AbortController
@@ -72,7 +75,52 @@ async def check_network(workspace, fixture):
             thread.join()
 
 
+def check_latest_contract():
+    def system(seq, text, operation):
+        return dict(event(seq, 100 + seq, "system/message",
+                          message=dict(role="system", content=[dict(type="text", text=text)])), surfaceOp=operation)
+
+    samples = [
+        system(0, "Original prompt", "append"),
+        system(1, "Additional instruction", "append"),
+        system(2, "Replacement prompt", dict(op="replace", startSeq=0, endSeq=0)),
+        event(3, 1000, "step/start", turn=1, step=1),
+        event(4, 2500, "assistant/message", turn=1, step=1,
+              usage=dict(inputTokens=10, outputTokens=40, totalTokens=50),
+              stream=[dict(type="chunk", time=1500, chunk=dict(type="text-delta", index=0, text="answer"))]),
+        event(5, 2600, "compaction/summary", shadowedTokenCount=5),
+    ]
+    observed = SimpleNamespace(events=samples, inheritedEventCount=0, cursor=5, source="live",
+        header=SimpleNamespace(id="session", createdAt=100, version=4), projections={})
+    timeline = Timeline(observed, AbortController().signal)
+    assert [row["seq"] for row in timeline.systems] == [1, 2]
+    assert timeline.current()["system"] == sum(row["tokens"] for row in timeline.systems)
+    assert delta(timeline, {"seq": 1})["viewSystem"]["text"] == "Original prompt"
+    assert timeline.requests[0]["tps"] == 40
+    assert timeline.timing["speedMs"] == 1000 and timeline.timing["speedTokens"] == 40
+
+    def unexpected(*args):
+        raise AssertionError("an unrequested part was evaluated")
+
+    timeline.head = timeline.surface = timeline.command_stats = unexpected
+    result = facts(timeline, {"parts": ["recent"], "window": {"requestsTail": 1}}, unexpected)
+    assert list(result["parts"]) == ["recent"]
+    assert result["parts"]["recent"] == dict(requests=timeline.requests, events=timeline.events)
+
+    def timestamp(day, hour=0):
+        return int(datetime(2026, 12, day, hour).timestamp() * 1000)
+
+    now = timestamp(10, 23)
+    assert time_window({"range": "7d"}, now) == (timestamp(4), None)
+    first = overview({"part": "days"}, [], set(), {}, now, [])
+    assert first["today"] == "2026-12-10"
+    query = {"part": "days", "revision": first["revision"]}
+    assert overview(query, [], set(), {}, now, [])["unchanged"]
+    assert overview(query, [], set(), {}, timestamp(11), [])["today"] == "2026-12-11"
+
+
 def cases(workspace, fixture):
+    check_latest_contract()
     book = price_book(fixture["prices"])
     wanted_prices = [lookup(book, *pair) for pair in fixture["pairs"]]
     assert wanted_prices[0]["via"] == "provider-alias"

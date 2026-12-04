@@ -18,7 +18,7 @@ from .timeline import Timeline, header_record
 
 
 NAME = "dsh-context"
-VERSION = "0.87.2"
+VERSION = "0.90.1"
 TIMELINE_ROUTES = dict(commands=commands, delta=delta, detail=detail, facts=facts, history=history)
 SETTINGS = {
     "defaultPlacement": ("all", "tab", "sidebar", "hide"),
@@ -32,6 +32,7 @@ SETTINGS = {
     "overviewAutoSteps": ("100", "200", "300", "off"),
     "defaultOverviewRange": ("30d", "today", "7d"),
     "fleetTab": ("show", "hide"),
+    "sessionPanelCard": ("show", "hide"),
     "balanceSource": ("account", "api"),
 }
 
@@ -113,8 +114,10 @@ class ContextRoutes:
             signal.throwIfAborted()
             if name in TIMELINE_ROUTES:
                 value = await self.timeline(session_id(body.get("sessionId")), signal)
-                if name in ("facts", "detail"):
-                    return envelope(TIMELINE_ROUTES[name](value, body, self.prices.ensure() if value.cost else None))
+                if name == "facts":
+                    return envelope(facts(value, body, self.prices.ensure))
+                if name == "detail":
+                    return envelope(detail(value, body, self.prices.ensure() if value.cost else None))
                 return envelope(TIMELINE_ROUTES[name](value, body))
             handler = getattr(self, "serve_" + name)
             return await handler(body, signal)

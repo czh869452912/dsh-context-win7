@@ -26,6 +26,12 @@ const config = JSON.parse(fs.readFileSync(path.join(out, 'ready.json'), 'utf8'))
     }
     const paid = await page.request.post(facts, {data:{sessionId:'context-port-a', parts:['head']}});
     assert.equal((await paid.json()).value.parts.head.costRead.usd, 0.000031);
+    const recent = await page.request.post(facts, {data:{sessionId:'context-port-a', parts:['recent']}});
+    const {parts} = (await recent.json()).value;
+    assert.deepEqual(Object.keys(parts), ['recent']);
+    assert.equal(parts.recent.requests.length, 1);
+    const days = await page.request.post(new URL('overview', base).href, {data:{part:'days'}});
+    assert.match((await days.json()).value.today, /^\d{4}-\d{2}-\d{2}$/);
     const preview = await page.request.post(new URL('attachment', base).href,
       {data:{sessionId:'context-port-a', attachmentId:config.attachmentId}});
     assert.match((await preview.json()).value.path, /\.png$/);
@@ -42,6 +48,40 @@ const config = JSON.parse(fs.readFileSync(path.join(out, 'ready.json'), 'utf8'))
     await entry.click();
     const sample = page.getByText('Win7 Context Fixture', {exact: true}).first();
     await sample.waitFor();
+    await page.evaluate(() => {
+      const turns = document.createElement('div');
+      turns.id = 'test-turn-colors';
+      turns.className = 'lc-turns';
+      turns.style.setProperty('--color-neutral-500', '#646e78');
+      for (const alpha of [12, 26]) {
+        const turn = document.createElement('span');
+        turn.style.background = `var(--lc-turn-fill-${alpha})`;
+        turns.append(turn);
+      }
+      document.body.append(turns);
+    });
+    async function turnColors(expected) {
+      await page.waitForFunction(expected => {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d', {willReadFrequently:true});
+        return [...document.querySelector('#test-turn-colors').children].every((turn, index) => {
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, 1, 1);
+          ctx.fillStyle = getComputedStyle(turn).backgroundColor;
+          ctx.fillRect(0, 0, 1, 1);
+          const actual = ctx.getImageData(0, 0, 1, 1).data;
+          const alpha = [0.12, 0.26][index];
+          return expected.every((channel, i) =>
+            Math.abs(actual[i] - (channel * alpha + 255 * (1 - alpha))) <= 2);
+        });
+      }, expected);
+    }
+    await turnColors([100, 110, 120]);
+    await page.locator('#test-turn-colors').evaluate(element => {
+      element.style.setProperty('--color-neutral-500', '#b4bec8');
+    });
+    await turnColors([180, 190, 200]);
+    await page.locator('#test-turn-colors').evaluate(element => element.remove());
     const cacheHit = page.locator('.lc-ov-kpi').filter({hasText: /Cache Hit|缓存命中/})
       .locator('.lc-stat-value');
     assert.match(await cacheHit.innerText(), /^\d+\.\d%$/);
@@ -68,6 +108,11 @@ const config = JSON.parse(fs.readFileSync(path.join(out, 'ready.json'), 'utf8'))
     console.log('PASS original Chinese overview, session navigation, Context, Fleet and slash-command modal');
   } catch (error) {
     await page.screenshot({path: path.join(out, 'browser-failure.png')});
+    console.log(await page.locator('#test-turn-colors span').evaluateAll(turns => turns.map(turn => {
+      const style = getComputedStyle(turn);
+      return [style.backgroundColor, style.getPropertyValue('--color-neutral-500'),
+        style.getPropertyValue('--lc-turn-fill-12'), style.getPropertyValue('--lc-turn-fill-26')];
+    })));
     console.log((await page.locator('body').innerText()).slice(0, 3500));
     throw error;
   } finally {

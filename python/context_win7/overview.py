@@ -8,9 +8,6 @@ from .timeline import COUNT_KEYS, day_key
 from .pricing import cost_read
 
 
-DAY_MS = 86400000
-
-
 def date_span(key):
     try:
         at = datetime.strptime(key, "%Y-%m-%d")
@@ -46,9 +43,9 @@ def time_window(scope, now):
         start, end = value.get("start"), value.get("end")
         if type(start) is int and type(end) is int and all(0 <= v < 253402214400000 for v in (start, end)):
             return min(start, end), max(start, end)
-    if value == "today":
-        return date_span(day_key(now))[0], None
-    return now-(7 if value == "7d" else 30)*DAY_MS, None
+    days_back = {"today": 0, "7d": 6}.get(value, 29) if isinstance(value, str) else 29
+    local_day = datetime.fromtimestamp(now / 1000).date() - timedelta(days=days_back)
+    return date_span(local_day.isoformat())[0], None
 
 
 def sum_usage(days):
@@ -105,15 +102,18 @@ def overview(body, timelines, archived_ids, groups, now, issues, book=None, desc
         if include_status in ("active", "archived") and archived != (include_status == "archived"):
             continue
         activity = family_days(timeline, children)
-        for key, data in activity.items():
-            if not data["requests"] and not sum(data["usage"].values()):
-                continue
-            value = calendar.setdefault(key, dict(key=key, tokens=0, sessions=0, costUsd=None))
-            value["tokens"] += sum(data["usage"].values())
-            value["sessions"] += 1
-            usd = cost_read(book, *data["costs"])["usd"]
-            if usd is not None:
-                value["costUsd"] = (value["costUsd"] or 0) + usd
+        if part == "days":
+            for key, data in activity.items():
+                tokens = sum(data["usage"].values())
+                if not data["requests"] and not tokens:
+                    continue
+                value = calendar.setdefault(key, dict(key=key, tokens=0, sessions=0, costUsd=None))
+                value["tokens"] += tokens
+                value["sessions"] += 1
+                usd = cost_read(book, *data["costs"])["usd"]
+                if usd is not None:
+                    value["costUsd"] = (value["costUsd"] or 0) + usd
+            continue
         days = {key: data for key, data in activity.items()
                 if key >= start_day and (end_day is None or key <= end_day)}
         if not days and not in_window(timeline.updated, start, end):
@@ -176,6 +176,7 @@ def overview(body, timelines, archived_ids, groups, now, issues, book=None, desc
             total=len(ordered), scopeTotal=len(scoped), groups=[dict(key=k, count=v) for k,v in group_counts.items()])
     elif part == "days":
         response["days"] = [calendar[key] for key in sorted(calendar)]
+        response["today"] = day_key(now)
     elif part == "tally":
         field = body.get("tally")
         field = field if field in ("skills", "tools", "cmds") else "skills"

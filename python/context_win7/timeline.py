@@ -62,6 +62,9 @@ class Timeline:
         self.stats = (observation.projections or {}).get("values", {})
         self.nodes, self.archive, self.systems, self.headers = [], [], [], []
         self._surface_counts = self._empty_counts()
+        self._system_tokens = 0
+        self.system_archive = []
+        self.event_seqs = []
         self.requests, self.events, self.files, self.commands, self.spans = [], [], [], [], []
         self.activity, self.turns = {}, set()
         self.tools, self.skills, self.programs = Counter(), Counter(), Counter()
@@ -103,11 +106,10 @@ class Timeline:
             totals = self._empty_counts()
             for node in nodes:
                 self._adjust_counts(totals, node, 1)
-        if system is None and self.systems:
-            system = self.systems[-1]
+
         if header is None and self.headers:
             header = self.headers[-1]
-        totals["system"] = system["tokens"] if system else 0
+        totals["system"] = system["tokens"] if system is not None else self._system_tokens
         totals["tools"] = header.get("toolsTokens", 0) if header else 0
         totals["total"] = sum(totals[key] for key in COUNT_KEYS)
         return totals
@@ -118,8 +120,20 @@ class Timeline:
         if message is None:
             return
         text, tokens = text_of(message), estimate_message(message)
+        operation = event["surfaceOp"]
+        if operation != "append":
+            start, end = operation["startSeq"], operation["endSeq"]
+            retained = []
+            for item in self.systems:
+                if start <= item["seq"] <= end:
+                    self.system_archive.append(dict(item, gone=seq))
+                    self._system_tokens -= item["tokens"]
+                else:
+                    retained.append(item)
+            self.systems = retained
         if kind == "system/message":
             self.systems.append(dict(seq=seq, tokens=tokens, text=text[:12000]))
+            self._system_tokens += tokens
             return
         category = CATEGORIES[kind]
         node = dict(seq=seq, time=when, cat=category, tokens=tokens, text=text[:4000])
@@ -171,7 +185,6 @@ class Timeline:
                     pass
         if images:
             node["imgs"] = images
-        operation = event["surfaceOp"]
         self._adjust_counts(self._surface_counts, node, 1)
         if operation != "append":
             start, end = operation["startSeq"], operation["endSeq"]
@@ -197,7 +210,7 @@ class Timeline:
             self.config = header["config"]
             self.tools_tokens = estimate_tools_tokens(header)
             self.headers.append(dict(header_record(event), toolsTokens=self.tools_tokens,
-                                     systemTokens=self.systems[-1]["tokens"] if self.systems else 0))
+                                     systemTokens=self._system_tokens))
             self.output_limit = self.config.get("maxTokens", self.output_limit)
         elif kind == "request/context":
             self.config = dict(self.config, **{name: data[name] for name in ("provider", "model") if name in data})
@@ -262,6 +275,7 @@ class Timeline:
                 if source in data:
                     row[target] = data[source]
             self.events.append(row)
+            self.event_seqs.append(seq)
 
     def request(self, event, own):
         data, seq, when = event["data"], event["seq"], event["time"]
@@ -307,7 +321,14 @@ class Timeline:
                                 ("text-delta", "reasoning-delta", "tool-arguments-delta")), None)
             if first_token is not None:
                 self.timing["ttftMs"] += max(0, first_token-started)
-                self.timing["genMs"] += max(0, when-first_token)
+                generation = max(0, when-first_token)
+                self.timing["genMs"] += generation
+                if usage is not None:
+                    output = buckets["output"]
+                    self.timing["speedMs"] = self.timing.get("speedMs", 0) + generation
+                    self.timing["speedTokens"] = self.timing.get("speedTokens", 0) + output
+                    if generation and 0 < output * 1000 / generation <= 1000:
+                        row["tps"] = output * 1000 / generation
                 self.spans.append(dict(start=started, end=first_token, kind="ttft"))
 
     def tally(self, name, args, when, success=True):

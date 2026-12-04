@@ -1,15 +1,15 @@
 # dsh-context for DeepSeek Harness Win7
 
-原版 dsh-context 0.87.2 的 Web 插件，配套 DeepSeek Harness Win7 0.2.2 rc022 的 Python 3.8.10 Host。
+本插件对齐 dsh-context v0.90.1，使用 DeepSeek Harness Win7 0.2.2 的 Python 3.8.10 Host。新版包含会话上下文卡片开关、折叠动画、命令行摘要描述和窄侧栏滚动修复。 [上游 Release](https://github.com/bowenliang123/dsh-context/releases/tag/v0.90.1)
 
-浏览器直接运行 npm 发布包中的 `lib/client.js`，包括原版 React、CSS、文案和 Cordis 插槽。发布包标识提交为 `cfec4e4f9a13fc506cbf7a455a69b1d7cf52b03e`。本仓库的 `client/client.js` SHA-256 为 `190de8540154f8063795565ff171d7f08170f94de60d379727f09fd26c50c125`。同时保留上游 Apache-2.0 授权、图标和插件元数据翻译。 [上游源码](https://github.com/bowenliang123/dsh-context/tree/cfec4e4f9a13fc506cbf7a455a69b1d7cf52b03e)
+浏览器入口取自 npm 的 `dsh-context@0.90.1`，发布提交为 `5d8f87c6e0ad5cee8148a91c57f9a614bac6e8c7`。Win7 适配将两个趋势图色值移入 `.lc-turns` 的主题变量，由 Harness CSS 兼容层解析。上游 `lib/client.js` SHA-256 为 `6529fbb6d20b67b0b438ebf55692780fcdea77bcaae4726cba240ebb5615b927`，适配后为 `3e88ce204ec092703fd64eec7c2a794b85998ac48d783823ef1fb2227b542c73`。 [npm 发布包](https://www.npmjs.com/package/dsh-context/v/0.90.1)
 
 ## 安装
 
 从 [GitHub Releases](https://github.com/czh869452912/dsh-context-win7/releases/latest) 下载插件 ZIP。退出 Web profile 后，在 Harness 安装目录执行以下命令，将路径替换为 ZIP 的实际位置。如果装过此仓库的旧版 `dsh-context-win7`，先执行 `dsh.bat plugin --profile web remove dsh-context-win7`。本版使用上游模块名 `dsh-context`，因此原始浏览器 bundle 可以直接装载。
 
 ```powershell
-.\dsh.bat plugin --profile web add "C:\Downloads\dsh-context-win7-0.87.2-win7.3.zip"
+.\dsh.bat plugin --profile web add "C:\Downloads\dsh-context-win7-0.90.1-win7.1.zip"
 .\dsh.bat --profile web
 ```
 
@@ -21,7 +21,7 @@ Python 插件在宿主已认证的 Connection 上注册上游 `/api/dsh-context/
 
 余额通过宿主账户服务或已配置的 DeepSeek API 提供。计价目录来自 models.dev，成功读取后缓存于 profile 的存储目录，断网时可继续使用近期缓存。总览将子 Agent 的计费用量计入其所属会话。后台任务等待最终作业事件，文件活动支持搜索命中明细及编辑行数，Fleet 显示转发、团队消息及结构化结算。图片预览使用独立的临时副本，停用插件后清理。
 
-win7.3 增量维护当前上下文的 Token 汇总，减少长会话首次打开时重复遍历历史的开销。win7.2 发布包曾在 Docker 内的 Windows 7 Ultimate SP1 x64 客体上验收，使用 [Harness Portable v0.2.2-rc.3-r2](https://github.com/czh869452912/deepseek-harness-win7/releases/tag/rc022-preview-20261123-r2-b0756568) 自带的 Python 3.8.10 和 Chromium 108。该轮验收覆盖真实 DeepSeek API Key 调用、用量与余额、冷启动读回、在线计价、总览、Context、Fleet、`/context` 和卸载。OAuth、x86 和完整历史兼容矩阵仍待验证，时间线的细粒度空闲和审批耗时算法仍待逐项对照。
+Host 按请求字段构建上下文详情，总览在日期请求中聚合日历，并以 Host 当地日期为图表锚点。较早的 win7.3 已增量维护当前上下文的 Token 汇总。win7.2 发布包曾在 Docker 内的 Windows 7 Ultimate SP1 x64 客体上验收，使用 [Harness Portable v0.2.2-rc.3-r2](https://github.com/czh869452912/deepseek-harness-win7/releases/tag/rc022-preview-20261123-r2-b0756568) 自带的 Python 3.8.10 和 Chromium 108。该轮验收覆盖真实 DeepSeek API Key 调用、用量与余额、冷启动读回、在线计价、总览、Context、Fleet、`/context` 和卸载。OAuth、x86 和完整历史兼容矩阵仍待验证，时间线的细粒度空闲和审批耗时算法仍待逐项对照。
 
 ## 验证
 

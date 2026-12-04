@@ -1,4 +1,5 @@
 """Serve upstream timeline wire shapes from the captured session revision."""
+from bisect import bisect_right
 from collections import Counter
 
 from .timeline import COUNT_KEYS, LIMIT, window
@@ -8,24 +9,44 @@ def bounded(value, fallback=LIMIT):
     return min(LIMIT, max(1, value)) if type(value) is int else fallback
 
 
-def facts(timeline, body, book=None):
+FACT_PARTS = ("head", "series", "recent", "stats", "requests", "nodes", "events", "files", "commands", "spans")
+
+
+def facts(timeline, body, price_book=None):
     wanted = body.get("parts")
+    selected = dict.fromkeys(part for part in wanted if isinstance(part, str) and part in FACT_PARTS) \
+        if isinstance(wanted, list) else {}
     sizes = body.get("window") if isinstance(body.get("window"), dict) else {}
+
     def tail(rows, field):
         return window(rows, bounded(sizes.get(field + "Tail")))
-    values = dict(head=timeline.head(book), series=tail(timeline.requests, "requests"),
-        stats={key: timeline.stats[key] for key in ("sessionStats", "contextBreakdown", "tokenUsage")
-               if key in timeline.stats},
-        requests=tail(timeline.requests, "requests"),
-        nodes=timeline.surface(bounded(sizes.get("nodesTail"))),
-        events=tail(timeline.events, "events"),
-        files=dict(fileOps=tail(timeline.files, "files")),
-        commands=dict(commands=tail(timeline.commands, "commands"), commandStats=timeline.command_stats()),
-        spans=tail(timeline.spans, "spans"))
-    if isinstance(wanted, list):
-        selected = [part for part in wanted if isinstance(part, str) and part in values]
-        if selected:
-            values = {part: values[part] for part in selected}
+
+    values = {}
+    requests = None
+    for part in selected or FACT_PARTS:
+        if part == "head":
+            values[part] = timeline.head(price_book() if price_book and timeline.cost else None)
+        elif part in ("series", "recent", "requests"):
+            if requests is None:
+                requests = tail(timeline.requests, "requests")
+            values[part] = requests
+            if part == "recent":
+                result = []
+                if requests:
+                    index = bisect_right(timeline.event_seqs, requests[0]["seq"])
+                    result = timeline.events[index:]
+                values[part] = dict(requests=requests, events=result)
+        elif part == "stats":
+            values[part] = {key: timeline.stats[key] for key in ("sessionStats", "contextBreakdown", "tokenUsage")
+                            if key in timeline.stats}
+        elif part == "nodes":
+            values[part] = timeline.surface(bounded(sizes.get("nodesTail")))
+        elif part == "files":
+            values[part] = dict(fileOps=tail(timeline.files, part))
+        elif part == "commands":
+            values[part] = dict(commands=tail(timeline.commands, part), commandStats=timeline.command_stats())
+        else:
+            values[part] = tail(getattr(timeline, part), part)
     result = dict(rev=timeline.rev, live=timeline.live, parts=values)
     if timeline.rev:
         result["asOfSeq"] = timeline.rev-1
@@ -85,7 +106,11 @@ def delta(timeline, body):
         nodes = [node for node in timeline.nodes + timeline.archive
                  if node["seq"] < seq and node.get("gone", seq) >= seq]
         header = next((row for row in reversed(timeline.headers) if row["seq"] < seq), None)
-        system = next((row for row in reversed(timeline.systems) if row["seq"] < seq), None)
+        system = max((row for row in timeline.systems + timeline.system_archive
+                      if row["seq"] < seq and row.get("gone", seq) >= seq),
+                     key=lambda row: row["seq"], default=None)
+        if system is not None and "gone" in system:
+            system = {key: value for key, value in system.items() if key != "gone"}
         return sorted(nodes, key=lambda row: row["seq"]), header, system
     def totals(rows, field):
         result = Counter(dict.fromkeys(COUNT_KEYS, 0))
