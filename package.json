@@ -1,6 +1,6 @@
 {
   "name": "dsh-context",
-  "version": "0.90.1+win7.1",
+  "version": "0.90.1+win7.2",
   "description": "Original dsh-context browser plugin with a Python Host for DeepSeek Harness Win7",
   "license": "Apache-2.0",
   "private": true,
@@ -23,7 +23,7 @@
     },
     "webArtifacts": {
       "formatVersion": 1, "targetUpstream": "38a6a5c965aa99ab525161efb7cc5cf1fe62fced",
-      "files": {"client/client.js": "3e88ce204ec092703fd64eec7c2a794b85998ac48d783823ef1fb2227b542c73"}
+      "files": {"client/client.js": "2c42ce1e5d0daab15708d00297cddd4cab90ab5a5aed5bcd732475326b6f1f1f"}
     },
     "release": {"formatVersion": 1, "files": [
       "package.json", "cordis.patch.yml", "LICENSE", "README.md", "icon.svg", "client/client.js",

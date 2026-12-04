@@ -52,7 +52,6 @@ const config = JSON.parse(fs.readFileSync(path.join(out, 'ready.json'), 'utf8'))
       const turns = document.createElement('div');
       turns.id = 'test-turn-colors';
       turns.className = 'lc-turns';
-      turns.style.setProperty('--color-neutral-500', '#646e78');
       for (const alpha of [12, 26]) {
         const turn = document.createElement('span');
         turn.style.background = `var(--lc-turn-fill-${alpha})`;
@@ -76,6 +75,11 @@ const config = JSON.parse(fs.readFileSync(path.join(out, 'ready.json'), 'utf8'))
         });
       }, expected);
     }
+    // Exercise the shipped theme before introducing a local override.
+    await turnColors([115, 115, 115]);
+    await page.locator('#test-turn-colors').evaluate(element => {
+      element.style.setProperty('--color-neutral-500', '#646e78');
+    });
     await turnColors([100, 110, 120]);
     await page.locator('#test-turn-colors').evaluate(element => {
       element.style.setProperty('--color-neutral-500', '#b4bec8');

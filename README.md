@@ -2,14 +2,14 @@
 
 本插件对齐 dsh-context v0.90.1，使用 DeepSeek Harness Win7 0.2.2 的 Python 3.8.10 Host。新版包含会话上下文卡片开关、折叠动画、命令行摘要描述和窄侧栏滚动修复。 [上游 Release](https://github.com/bowenliang123/dsh-context/releases/tag/v0.90.1)
 
-浏览器入口取自 npm 的 `dsh-context@0.90.1`，发布提交为 `5d8f87c6e0ad5cee8148a91c57f9a614bac6e8c7`。Win7 适配将两个趋势图色值移入 `.lc-turns` 的主题变量，由 Harness CSS 兼容层解析。上游 `lib/client.js` SHA-256 为 `6529fbb6d20b67b0b438ebf55692780fcdea77bcaae4726cba240ebb5615b927`，适配后为 `3e88ce204ec092703fd64eec7c2a794b85998ac48d783823ef1fb2227b542c73`。 [npm 发布包](https://www.npmjs.com/package/dsh-context/v/0.90.1)
+浏览器入口取自 npm 的 `dsh-context@0.90.1`，发布提交为 `5d8f87c6e0ad5cee8148a91c57f9a614bac6e8c7`。旧版 Chromium 使用上游 OKLCH 调色板的 sRGB 色值。趋势条、工具标签与面板的行内颜色引用由 Harness CSS 兼容层处理的样式表变量。可用 `scripts/adapt_client.py <上游 lib/client.js> client/client.js` 复现适配。上游 SHA-256 为 `6529fbb6d20b67b0b438ebf55692780fcdea77bcaae4726cba240ebb5615b927`，适配后为 `2c42ce1e5d0daab15708d00297cddd4cab90ab5a5aed5bcd732475326b6f1f1f`。 [npm 发布包](https://www.npmjs.com/package/dsh-context/v/0.90.1)
 
 ## 安装
 
 从 [GitHub Releases](https://github.com/czh869452912/dsh-context-win7/releases/latest) 下载插件 ZIP。退出 Web profile 后，在 Harness 安装目录执行以下命令，将路径替换为 ZIP 的实际位置。如果装过此仓库的旧版 `dsh-context-win7`，先执行 `dsh.bat plugin --profile web remove dsh-context-win7`。本版使用上游模块名 `dsh-context`，因此原始浏览器 bundle 可以直接装载。
 
 ```powershell
-.\dsh.bat plugin --profile web add "C:\Downloads\dsh-context-win7-0.90.1-win7.1.zip"
+.\dsh.bat plugin --profile web add "C:\Downloads\dsh-context-win7-0.90.1-win7.2.zip"
 .\dsh.bat --profile web
 ```
 
