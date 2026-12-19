@@ -1,4 +1,4 @@
-"""Models.dev matching and billing buckets from the 0.87.2 Host contract."""
+"""Models.dev matching and billing buckets for the upstream Host contract."""
 from collections import Counter, OrderedDict
 from datetime import datetime, timedelta
 import math

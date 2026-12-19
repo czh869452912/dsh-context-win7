@@ -1,24 +1,27 @@
 """Host side of the upstream dsh-context Cordis bundle."""
-import asyncio
 from collections import OrderedDict
+import hashlib
 import json
 import logging
 import os
+from pathlib import Path
 import time
 
 from dsh.plugin_api import Plugin, Schema
 from dsh.session.session_query import SessionQueryError
-from .attachments import ImagePreviews, referenced_attachment
+from .attachments import ImagePreviews, adapt_session_images, referenced_attachment
 from .catalogue import Balance, Catalogue, RECOM_ROOT, recommendations
 from .fleet import fleet_detail
-from .insights import commands, delta, detail, facts, history
+from .insights import commands, delta, detail, facts, history, parts_of
 from .overview import coverage, overview
 from .pricing import price_book
-from .timeline import Timeline, header_record
+from .session_compat import mount_session_cache
+from .store import TimelineStore
+from .timeline import DEFAULT_BOUNDS, header_record
 
 
 NAME = "dsh-context"
-VERSION = "0.87.2"
+VERSION = "0.97.0"
 TIMELINE_ROUTES = dict(commands=commands, delta=delta, detail=detail, facts=facts, history=history)
 SETTINGS = {
     "defaultPlacement": ("all", "tab", "sidebar", "hide"),
@@ -28,10 +31,11 @@ SETTINGS = {
     "defaultToolSort": ("count", "size", "name"),
     "defaultFileSort": ("lines", "count", "latest", "path", "name"),
     "insightsEntry": ("show", "hide"),
-    "defaultDurationCurve": ("show", "hide"),
+    "defaultTimelineMetric": ("duration", "tps", "cache", "none"),
     "overviewAutoSteps": ("100", "200", "300", "off"),
     "defaultOverviewRange": ("30d", "today", "7d"),
     "fleetTab": ("show", "hide"),
+    "sessionPanelCard": ("show", "hide"),
     "balanceSource": ("account", "api"),
 }
 
@@ -51,22 +55,24 @@ def session_id(value):
 def ids_of(body):
     if not isinstance(body.get("ids"), list):
         raise ValueError("missing ids")
-    return list(dict.fromkeys(session_id(value) for value in body["ids"][:128]))
+    ids = list(dict.fromkeys(item for item in body["ids"] if isinstance(item, str) and 0 < len(item) <= 512))
+    if not ids:
+        raise ValueError("missing ids")
+    return ids[:64]
 
 
 class ContextRoutes:
-    def __init__(self, ctx):
+    def __init__(self, ctx, bounds=None):
         self.ctx = ctx
-        self.timeline_cache = OrderedDict()
-        self.scan_lock = asyncio.Lock()
-        self.overview_rows = None
         home_path = ctx.get("dshHomePath")
         def path(name):
             return home_path("storages", NAME, name) if home_path else None
         self.prices = Catalogue(price_book, "https://models.dev/api.json",
                                 path=path("price-book.win7.v1.json"))
+        self.store = TimelineStore(ctx, self.prices, bounds)
         recom_url = RECOM_ROOT + "data/recoms.json"
-        self.recommendations = Catalogue(recommendations, recom_url, "https://gh-proxy.org/" + recom_url,
+        self.recommendations = Catalogue(recommendations, recom_url,
+                                         "https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/data/recoms.json",
                                          fallback=[], path=path("recoms.win7.v1.json"))
         self.balance = Balance(ctx)
         self.previews = ImagePreviews()
@@ -79,30 +85,14 @@ class ContextRoutes:
         self.balance.close()
         self.previews.close()
         self.fleet_counts.clear()
-        self.timeline_cache.clear()
-        self.overview_rows = None
+        self.store.close()
 
     async def observe(self, identity, signal, projections="none"):
         return await self.ctx.get("sessionQuery").observeSession(identity, dict(
             signal=signal, projectionMode=projections))
 
-    async def timeline(self, identity, signal):
-        observation = await self.observe(identity, signal, "all")
-        try:
-            key = (observation.source, getattr(observation, "revision", None),
-                   observation.header.createdAt, observation.cursor)
-            cached = self.timeline_cache.get(identity)
-            if cached and cached[0] == key:
-                self.timeline_cache.move_to_end(identity)
-                return cached[1]
-            value = Timeline(observation, signal)
-            self.timeline_cache[identity] = key, value
-            self.timeline_cache.move_to_end(identity)
-            if len(self.timeline_cache) > 8:
-                self.timeline_cache.popitem(last=False)
-            return value
-        finally:
-            observation.dispose()
+    async def timeline(self, identity, signal, stats=False):
+        return await self.store.read(identity, signal, stats)
 
     async def fetch(self, name, request):
         signal = request["signal"]
@@ -112,9 +102,11 @@ class ContextRoutes:
                 raise ValueError("body must be an object")
             signal.throwIfAborted()
             if name in TIMELINE_ROUTES:
-                value = await self.timeline(session_id(body.get("sessionId")), signal)
+                wanted = parts_of(body) if name == "facts" else ()
+                value = await self.timeline(session_id(body.get("sessionId")), signal, "stats" in wanted)
                 if name in ("facts", "detail"):
-                    return envelope(TIMELINE_ROUTES[name](value, body, self.prices.ensure() if value.cost else None))
+                    use_prices = value.cost and (name == "detail" or "head" in wanted)
+                    return envelope(TIMELINE_ROUTES[name](value, body, self.prices.ensure() if use_prices else None))
                 return envelope(TIMELINE_ROUTES[name](value, body))
             handler = getattr(self, "serve_" + name)
             return await handler(body, signal)
@@ -135,49 +127,39 @@ class ContextRoutes:
             except SessionQueryError:
                 continue
             row = dict(head=value.head(self.prices.ensure() if value.cost else None))
-            if value.rev:
-                row["asOfSeq"] = value.rev-1
+            if value.next_seq:
+                row["asOfSeq"] = value.next_seq-1
             rows[identity] = row
         return envelope(rows)
 
     async def serve_snapshot(self, body, signal):
-        heads = await self.serve_heads(body, signal)
-        values = json.loads(heads["body"])["value"]
-        return envelope({key: dict(contextTimeline=row["head"]) for key, row in values.items()})
-
-    async def corpus(self, signal):
-        now = time.monotonic()
-        async with self.scan_lock:
-            if self.overview_rows is not None and now - self.overview_rows[0] < 3:
-                return self.overview_rows[1:]
-            records = await self.ctx.get("sessionQuery").listSessions(signal)
-            rows, issues = [], []
-            for index, record in enumerate(records):
-                if index % 4 == 0:
-                    await asyncio.sleep(0)
-                signal.throwIfAborted()
-                identity = record["header"].id
-                try:
-                    rows.append(await self.timeline(identity, signal))
-                except SessionQueryError as error:
-                    issues.append(dict(id=identity, reason=error.code))
-            self.overview_rows = time.monotonic(), rows, issues
-            return rows, issues
+        raw = body.get("ids")
+        ids = {item for item in raw if isinstance(item, str) and item} if isinstance(raw, list) else set()
+        if len(ids) > 256:
+            raise ValueError("at most 256 ids per request")
+        selected = await self.store.selected(ids, signal)
+        book = self.prices.ensure() if any(row.cost for row in selected) else self.prices.value
+        values = {row.header.id: row.snapshot(book) for row in selected}
+        payload = json.dumps(values, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        revision = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+        if revision == body.get("revision"):
+            return envelope({}, revision=revision, unchanged=True)
+        return envelope(values, revision=revision)
 
     async def serve_overview(self, body, signal):
         if body.get("part") not in ("summary", "days", "page", "tally", "projects"):
             raise ValueError("unknown overview part")
-        rows, issues = await self.corpus(signal)
-        workspace = self.ctx.get("workspaces")
+        rows, issues = await self.store.corpus(signal)
+        workspace = self.ctx.get("workspaceRegistry")
         archived = set(workspace.archivedSessionIds) if workspace is not None else set()
-        groups = {identity: item.id for item in workspace.list() for identity in item.sessionIds} if workspace is not None else {}
+        groups = {identity: item.title for item in workspace.list() for identity in item.sessionIds} if workspace is not None else {}
         selected = [row for row in rows if row.header.origin != "subagent"]
         descendants = [row for row in rows if row.header.origin == "subagent"]
         book = self.prices.ensure() if any(row.cost for row in rows) else self.prices.value
         return envelope(overview(body, selected, archived, groups, int(time.time()*1000), issues, book, descendants))
 
     async def serve_backfill(self, body, signal):
-        rows, issues = await self.corpus(signal)
+        rows, issues = await self.store.corpus(signal)
         return envelope(coverage=coverage(len(rows)+len(issues), issues))
 
     async def serve_fleet(self, body, signal):
@@ -262,6 +244,11 @@ class ContextRoutes:
             if found:
                 signal.throwIfAborted()
                 kind, ref = found
+                if body.get("part") == "imageRef":
+                    # The 0.97 thumbnail request omits mediaType, which rc.3
+                    # requires on the wire. Return metadata only. The Session
+                    # service still verifies access and reads the image.
+                    return envelope(dict(mediaType=ref["mediaType"]) if kind == "image" else None)
                 path = store.fileHostPath(ref) if kind == "file" else store.imageHostPath(ref)
                 if isinstance(path, str) and os.path.isfile(path):
                     preview = self.previews.path(path, ref) if kind == "image" else path
@@ -274,14 +261,23 @@ class ContextRoutes:
 def fold_headers(state, event):
     if event["type"] != "request/header":
         return state
-    return dict(headers=(state["headers"] + [header_record(event)])[-128:])
+    return dict(headers=(state["headers"] + [header_record(event)])[-50:])
+
+
+def browser_script():
+    directory = Path(__file__).parent
+    script = (directory / "browser.js").read_text(encoding="utf-8")
+    palette = json.loads((directory / "palette.json").read_text(encoding="utf-8"))
+    data = json.dumps(palette, separators=(",", ":")).replace("<", "\\u003c")
+    return script.replace("/*__CONTEXT_PALETTE__*/null", data)
 
 
 class ContextPlugin(Plugin):
     id = NAME
     name = NAME
-    inject = ["connection", "sessionQuery", "sessionProjections"]
+    inject = ["connection", "sessions", "sessionQuery", "sessionProjections"]
     Config = Schema.object({
+        **{key: Schema.number().step(1).min(1).default(value) for key, value in DEFAULT_BOUNDS.items()},
         **{key: Schema.union([Schema.const_(choice) for choice in choices]).default(choices[0]).volatile()
            for key, choices in SETTINGS.items()},
         "promptPrefix": Schema.string().default("").volatile(),
@@ -289,11 +285,24 @@ class ContextPlugin(Plugin):
     })
 
     def apply(self, ctx, config):
+        script = browser_script()
+        images = Path(__file__).with_name("image_ref.js").read_text(encoding="utf-8")
+
+        def inject_compatibility(rows, *_peer):
+            rows.append(dict(kind="script", placement="head", text=script))
+            rows.append(dict(kind="script", placement="body", text=images))
+
+        ctx.on("webserver/index-inject", inject_compatibility)
+        ctx.inject(["sessionController"], adapt_session_images)
         projections = ctx.get("sessionProjections")
         projections.register(dict(key="contextHeaders", stateVersion=1, init=lambda *_: dict(headers=[]),
                                   apply=fold_headers, stateSchema=lambda value: value,
-                                  wire=dict(view=lambda state: state, viewSchema=lambda value: value)))
-        service = ContextRoutes(ctx)
+                                  wire=dict(view=lambda state: state, viewSchema=lambda value: value, summary=False)))
+        bounds = {key: int(config[key]) for key in DEFAULT_BOUNDS}
+        service = ContextRoutes(ctx, bounds)
+        service.store.register_projections(projections)
+        ctx.inject(["sessionProjectionCache", "workspaceRegistry", "sessionPersistence"],
+                   lambda child: mount_session_cache(child, service.store))
         ctx.set_service("contextWin7", service)
         names = tuple(TIMELINE_ROUTES) + ("heads", "snapshot", "overview", "backfill", "fleet",
                                          "version", "balance", "skills", "recom", "attachment")

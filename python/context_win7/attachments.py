@@ -6,9 +6,55 @@ from pathlib import Path
 import shutil
 import tempfile
 
+from dsh.typert.remote import RemoteError
+
 
 EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico", ".svg"}
+
+
+def adapt_session_images(ctx):
+    """Bridge the released r3 command's missing nested-reference support.
+
+    Keep the Session Remote and its access checks in charge. Only the affected
+    command instance is adapted, for exactly the lifetime of this injection.
+    """
+    commands = getattr(ctx.get("sessionController"), "commands", None)
+    read = getattr(commands, "attachment", None)
+    if not callable(read) or not hasattr(commands, "__dict__"):
+        return
+    previous = vars(commands).get("attachment")
+
+    async def attachment(request):
+        try:
+            return await read(request)
+        except KeyError as error:
+            if error.args != ("attachmentId",) or "attachmentId" in request or "attachment" not in request:
+                raise
+        # v0.2.2-r3 raises KeyError after checking session access. A current
+        # host handles the original request above without a second call.
+        ref = request["attachment"]
+        identity = ref.get("attachmentId") if isinstance(ref, dict) else None
+        if not isinstance(identity, str) or not identity:
+            raise RemoteError("session/attachment-invalid", "Invalid image reference.",
+                              dict(reason="INVALID_ATTACHMENT_REF"))
+        result = await read(dict(request, attachmentId=identity))
+        stored = result["attachment"]
+        if any(key not in ref or isinstance(ref[key], bool) or ref[key] != stored.get(key)
+               for key in ("attachmentId", "mediaType", "width", "height", "bytes")):
+            raise RemoteError("session/attachment-invalid", "Image metadata does not match its reference.",
+                              dict(reason="INVALID_ATTACHMENT_REF"))
+        return result
+
+    def restore():
+        if vars(commands).get("attachment") is attachment:
+            if previous is None:
+                del commands.attachment
+            else:
+                commands.attachment = previous
+
+    commands.attachment = attachment
+    ctx.disposable(restore)
 
 
 def referenced_attachment(events, wanted):

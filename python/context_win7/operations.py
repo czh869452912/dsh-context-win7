@@ -82,19 +82,20 @@ def file_operations(tool, args, event, error, meta=None):
     return [stamp]
 
 
-def command_record(name, args, event, code_mode=False):
+def command_record(name, args, event, code_mode=False, max_chars=4096):
     cmd = args.get("code" if name == "run_code" else "command")
     if name not in COMMAND_TOOLS or not isinstance(cmd, str) or not cmd:
         return None
     row = dict(seq=event["seq"], time=event["time"], start=event["time"], tool=name,
-               status="running", err=False, cmd=cmd[:4000])
+               status="running", err=False, cmd=cmd[:max_chars])
     for key, dest in (("description","description"), ("workdir","cwd"), ("sandbox_permissions","sandbox")):
         if isinstance(args.get(key), str) and args[key]:
             row[dest] = args[key]
     for key in ("turn", "step"):
-        if type(event["data"].get(key)) is int:
-            row[key] = event["data"][key]
-    if len(cmd) > 4000:
+        number = event["data"].get(key)
+        if type(number) in (int, float) and 0 <= number <= 2**53-1 and int(number) == number:
+            row[key] = int(number)
+    if len(cmd) > max_chars:
         row["cmdTruncated"] = True
     if type(args.get("timeoutMs")) in (int, float) and 0 < args["timeoutMs"] < float("inf"):
         row["timeoutMs"] = args["timeoutMs"]

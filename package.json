@@ -1,6 +1,6 @@
 {
   "name": "dsh-context",
-  "version": "0.87.2+win7.3",
+  "version": "0.97.0+win7.1",
   "description": "Original dsh-context browser plugin with a Python Host for DeepSeek Harness Win7",
   "license": "Apache-2.0",
   "private": true,
@@ -23,13 +23,20 @@
     },
     "webArtifacts": {
       "formatVersion": 1, "targetUpstream": "38a6a5c965aa99ab525161efb7cc5cf1fe62fced",
-      "files": {"client/client.js": "4f003d3ee341fec4f407287fd21f35b0c1a81c195c11b688ad33c262a87757d3"}
+      "files": {
+        "client/client.js": "8620b892b78b5f25305349e20dd79c759bfdf207083349317c1a6c0fab44e43a",
+        "python/context_win7/palette.json": "b1e6e220ceb0f9c4259045041d9b406a172986f4636d85990caa9519c8764361",
+        "python/context_win7/browser.js": "81c03e142564640c76f4f9b7958cc02304d2e89d22ccf43dd9dc967b41056833",
+        "python/context_win7/image_ref.js": "da74feccb25900239b7205a2268cb478f4045ccfe0965aad61e65d8983f88912"
+      }
     },
     "release": {"formatVersion": 1, "files": [
       "package.json", "cordis.patch.yml", "LICENSE", "README.md", "icon.svg", "client/client.js",
       "locale/de.json", "locale/en.json", "locale/es.json", "locale/fr.json", "locale/ja.json",
       "locale/pt.json", "locale/ru.json", "locale/zh.json",
-      "python/context_win7/__init__.py", "python/context_win7/plugin.py",
+      "python/context_win7/__init__.py", "python/context_win7/plugin.py", "python/context_win7/metering.py",
+      "python/context_win7/browser.js", "python/context_win7/palette.json", "python/context_win7/image_ref.js",
+      "python/context_win7/store.py", "python/context_win7/session_compat.py",
       "python/context_win7/insights.py", "python/context_win7/timeline.py", "python/context_win7/overview.py",
       "python/context_win7/fleet.py", "python/context_win7/catalogue.py", "python/context_win7/pricing.py", "python/context_win7/operations.py", "python/context_win7/attachments.py"
     ]}
